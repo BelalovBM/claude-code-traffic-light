@@ -39,10 +39,13 @@ namespace Semaphore
         int refreshing, refreshFailures, refreshBreakdowns, capNoticeDay;
         bool refreshTold;
 
-        // The limits are shown and watched at all: switched on, and the sign-in has a subscription with such limits.
+        // The limits are shown and watched at all: switched on, the sign-in has a subscription with such limits, and
+        // Claude Code may fetch their figures. Under an organization's policy that forbids it there are no exact
+        // figures to go by, ever: rather than an estimate that drifts with nothing to correct it, no limits are shown
+        // (in the menu, the tooltip, the pushes or the notices), only a line saying why (see AddLimitLines).
         bool LimitsOn(LimitsSnapshot s)
         {
-            return Config.LimitsShow && !s.NoSubscription;
+            return Config.LimitsShow && !s.NoSubscription && Traffic.Find() != Traffic.Source.Policy;
         }
 
         void RefreshLimits()
@@ -167,13 +170,17 @@ namespace Semaphore
 
         void AddLimitLines(ToolStripItemCollection items, LimitsSnapshot s)
         {
-            if (!LimitsOn(s)) return;
+            bool policy = Config.LimitsShow && !s.NoSubscription && Traffic.Find() == Traffic.Source.Policy;
+            if (!LimitsOn(s) && !policy) return;
             var title = new ToolStripLabel(Loc.T("limits.menu.title"));
             title.ForeColor = Theme.Muted;
             items.Add(title);
-            if (!s.AnyAnchor)
+            if (policy || !s.AnyAnchor)
             {
-                items.Add(MutedLine(Loc.T("limits.menu.setup")));
+                // Under the policy: why there are no limits. No exact figure yet: with refining switched on, the
+                // program's own /usage brings one; otherwise the user's /usage, or switching refining on.
+                items.Add(MutedLine(Loc.T(policy ? "limits.menu.policy"
+                    : Config.LimitsAutoRefresh ? "limits.menu.pending" : "limits.menu.setup")));
                 items.Add(new ToolStripSeparator());
                 return;
             }

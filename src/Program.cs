@@ -34,6 +34,24 @@ namespace Semaphore
             // A run that only shows and photographs the program with made-up sessions, in a folder of its own.
             string selfCheck = args.Length > 0 && args[0] == "--selfcheck" ? SelfCheckSetup.Prepare() : null;
 
+            // Started by the version it replaced (see SelfUpdate): that one is still exiting and holds the single
+            // instance for a moment.
+            if (args.Length > 2 && args[0] == "--after-update")
+            {
+                int pid;
+                if (int.TryParse(args[1], out pid))
+                    try { using (var old = System.Diagnostics.Process.GetProcessById(pid)) old.WaitForExit(15000); }
+                    catch (ArgumentException) { }
+                SelfUpdate.UpdatedFrom = args[2];
+            }
+            // The window of an update through winget is open: a running program would hold the file winget replaces.
+            else if (selfCheck == null && SelfUpdate.WingetRunning())
+            {
+                Loc.Load("auto");
+                MessageBox.Show(Loc.T("update.running"), Loc.T("app.name"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return 0;
+            }
+
             bool created;
             using (var mutex = new Mutex(true, @"Local\ClaudeCodeTrafficLight.SingleInstance" + AppPaths.InstanceSuffix, out created))
             {
@@ -46,8 +64,10 @@ namespace Semaphore
                     // The page of the settings, or the period of the statistics (0 today, 1 seven days, 2 thirty).
                     if (args.Length > 1 && (args[0] == "--page" || args[0] == "--stats")) int.TryParse(args[1], out page);
                     // --hotkey does what the keyboard shortcut does, so a test needs no simulated key presses.
+                    // --update does what "Update" of a newer version does (after looking for one), for the same reason.
                     string command = args.Length > 0 && args[0] == "--menu" ? "menu"
                         : args.Length > 0 && args[0] == "--hotkey" ? "hotkey"
+                        : args.Length > 0 && args[0] == "--update" ? "update"
                         : args.Length > 0 && args[0] == "--stats" ? "stats"
                         : args.Length > 0 && args[0] == "--more" ? "more" : "settings";
                     HookClient.Send("{\"trafficlight_cmd\":\"" + command + "\",\"page\":" + page + "}");

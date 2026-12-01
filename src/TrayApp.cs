@@ -261,6 +261,9 @@ namespace Semaphore
                             Log.Write("[" + r.SessionId.Substring(0, Math.Min(4, r.SessionId.Length)) + "] the session is waiting (registry), no hook told about it");
                         if (store.SettleIdle(r))
                             Log.Write("[" + r.SessionId.Substring(0, Math.Min(4, r.SessionId.Length)) + "] task ended without a Stop hook (interrupted)");
+                        if (store.SettleBack(r))
+                            Log.Write("[" + r.SessionId.Substring(0, Math.Min(4, r.SessionId.Length)) + "] no longer waiting (registry: " + r.Status
+                                + (r.WaitingFor != null ? ", " + r.WaitingFor : "") + ")");
 
                         // Tool-call hooks no longer carry the process and window, so a session first seen
                         // through them gets both from the registry here.
@@ -474,6 +477,8 @@ namespace Semaphore
                         ShowMenuAt(new Point(260, 160));
                     else if ("hotkey".Equals(what))
                         OnHotkey();
+                    else if ("update".Equals(what))
+                        UpdateFromCommand();
                     else if ("stats".Equals(what))
                         ShowStats(page);
                     else if ("more".Equals(what))

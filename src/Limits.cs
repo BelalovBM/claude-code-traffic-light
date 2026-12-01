@@ -34,6 +34,10 @@ namespace Semaphore
         // The plan the figure was taken on (Claude Code's "organizationType", such as claude_pro): a limit of another
         // plan has another size, so only figures of the current plan teach the weights.
         public string Plan { get; set; }
+        // The account the figure belongs to (Claude Code notes it with the figures since 2.1.33x); null for figures
+        // saved before. The percentage of one account says nothing of the window of another; the weights, which
+        // depend only on the plan, are shared.
+        public string Account { get; set; }
 
         [ScriptIgnore] public DateTime At { get { return Ms(AtMs); } }
         [ScriptIgnore] public DateTime FiveReset { get { return Ms(FiveResetMs); } }
@@ -257,7 +261,9 @@ namespace Semaphore
                         s.Month.Unpriced.Count > 0 ? ", no price for " + string.Join(", ", s.Month.Unpriced) : ""));
                     UsageReport r = Report(DateTime.UtcNow.AddDays(-30), DateTime.UtcNow);
                     Func<UsageAmount, string> share = a => string.Format(CultureInfo.InvariantCulture, "{0:0}%/{1}",
-                        100 * a.Usd / Math.Max(r.Total.Usd, 1e-9), r.Total.Weeks > 0 ? (100 * a.Weeks / r.Total.Weeks).Value.ToString("0", CultureInfo.InvariantCulture) + "%" : "-");
+                        100 * a.Usd / Math.Max(r.Total.Usd, 1e-9),
+                        // A part with no use at all (no cold start yet, say) has no share of the limit either.
+                        a.Weeks.HasValue && r.Total.Weeks > 0 ? (100 * a.Weeks.Value / r.Total.Weeks.Value).ToString("0", CultureInfo.InvariantCulture) + "%" : "-");
                     Log.Write(string.Format(CultureInfo.InvariantCulture,
                         "Use of 30 days ($/limit): {0} steps, {1:0.00} weeks of the limit; reading {2}, writing {3}, replies {4}; large context {5}, cold starts {6} ({7}), compactions {8}, sessions {9}",
                         r.Total.Count, r.Total.Weeks ?? 0, share(r.Reading), share(r.Writing), share(r.Replies), share(r.LargeContext),
@@ -524,6 +530,7 @@ namespace Semaphore
                 text = r.ReadToEnd();
             string plan = ParsePlan(text);
             currentPlan = plan;
+            currentAccount = ParseAccount(text);
             noSubscription = NoSubscriptionIn(text);
             if (plan != null) AssignPlan(plan);
             UsageAnchor a = ParseCache(text);
@@ -561,7 +568,7 @@ namespace Semaphore
 
         static string Fmt(double? v) { return v.HasValue ? v.Value.ToString("0", CultureInfo.InvariantCulture) : "?"; }
 
-        volatile string currentPlan;
+        volatile string currentPlan, currentAccount;
         // Learnt anew after each start: the first exact figures set them.
         double fiveMiss = UsageRefresh.UsualMiss, weekMiss = UsageRefresh.UsualMiss;
         volatile bool noSubscription;
@@ -571,12 +578,32 @@ namespace Semaphore
         // The plan of the signed-in account as Claude Code keeps it in ~/.claude.json, or null.
         internal const int MaxAnchors = 1000;
 
-        // No plan named and no figures of /usage ever kept: a sign-in without a subscription. Either one alone is
-        // enough to count as a subscription, so that a version of Claude Code that stops writing one of them does not
-        // hide the limits of someone who has them.
+        // No plan named, no subscription billed and no figures of /usage ever kept: a sign-in without a subscription.
+        // Any one of them is enough to count as a subscription, so that a version of Claude Code that stops writing one
+        // does not hide the limits of someone who has them. The plan and the billing come with the account's profile,
+        // which Claude Code does not fetch while its non-essential traffic is switched off; the billing kind stays from
+        // the sign-in.
+        static readonly Regex BillingRx = new Regex("\"billingType\"\\s*:\\s*\"([^\"]*subscription[^\"]*)\"", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
         internal static bool NoSubscriptionIn(string claudeJson)
         {
-            return ParsePlan(claudeJson) == null && claudeJson.IndexOf("\"cachedUsageUtilization\"", StringComparison.Ordinal) < 0;
+            return ParsePlan(claudeJson) == null && !BillingRx.IsMatch(claudeJson)
+                && claudeJson.IndexOf("\"cachedUsageUtilization\"", StringComparison.Ordinal) < 0;
+        }
+
+        // The account signed in to Claude Code (its "oauthAccount"), or null.
+        static readonly Regex AccountRx = new Regex("\"accountUuid\"\\s*:\\s*\"([^\"]+)\"", RegexOptions.Compiled);
+
+        internal static string ParseAccount(string claudeJson)
+        {
+            int key = claudeJson.IndexOf("\"oauthAccount\"", StringComparison.Ordinal);
+            if (key < 0) return null;
+            int start = claudeJson.IndexOf('{', key);
+            if (start < 0) return null;
+            int end = MatchingBrace(claudeJson, start);
+            if (end < 0) return null;
+            Match m = AccountRx.Match(claudeJson, start, end - start + 1);
+            return m.Success ? m.Groups[1].Value : null;
         }
 
         // For the settings page: false when ~/.claude.json exists and names no plan (a sign-in without a subscription),
@@ -596,9 +623,17 @@ namespace Semaphore
         // The same percentages in the same windows (a reset within half an hour is the same one).
         internal static bool SameFigures(UsageAnchor x, UsageAnchor y)
         {
-            return x.Plan == y.Plan && x.Five == y.Five && x.Week == y.Week
+            return x.Plan == y.Plan && x.Account == y.Account && x.Five == y.Five && x.Week == y.Week
                 && (!x.Five.HasValue || Math.Abs((x.FiveReset - y.FiveReset).TotalMinutes) < 30)
                 && (!x.Week.HasValue || Math.Abs((x.WeekReset - y.WeekReset).TotalMinutes) < 30);
+        }
+
+        // The figures of an account: those noted with it, and those saved before accounts were noted (from a window long
+        // gone by now, or of this account). All of them when the account is not known.
+        internal static List<UsageAnchor> OfAccount(List<UsageAnchor> list, string account)
+        {
+            if (account == null) return list;
+            return list.Where(x => x.Account == null || x.Account == account).ToList();
         }
 
         internal static string ParsePlan(string text)
@@ -669,6 +704,8 @@ namespace Semaphore
             var u = d.ContainsKey("utilization") ? d["utilization"] as IDictionary<string, object> : null;
             if (u == null) return null;
             var a = new UsageAnchor { AtMs = Convert.ToInt64(at, CultureInfo.InvariantCulture) };
+            object account;
+            if (d.TryGetValue("accountUuid", out account)) a.Account = account as string;
             long reset;
             a.Five = Window(u, "five_hour", out reset);
             a.FiveResetMs = reset;
@@ -868,7 +905,10 @@ namespace Semaphore
         {
             w = null;
             var v = new LimitView { Reset = DateTime.MinValue };
-            UsageAnchor a = list.Where(x => five ? x.Five.HasValue : x.Week.HasValue).OrderByDescending(x => x.AtMs).FirstOrDefault();
+            // The window is counted from figures of the account signed in now; figures of another one (Claude Code
+            // signed in with another account) stay only for the weights.
+            List<UsageAnchor> own = OfAccount(list, currentAccount);
+            UsageAnchor a = own.Where(x => five ? x.Five.HasValue : x.Week.HasValue).OrderByDescending(x => x.AtMs).FirstOrDefault();
             if (a == null) return v;
             // The plan changed since the last exact figure: its limits have another size, nothing is known until /usage.
             string plan = currentPlan;
@@ -887,7 +927,7 @@ namespace Semaphore
             {
                 if (now < reset)
                 {
-                    start = Start(list, reset.AddHours(-5), reset, true, now);
+                    start = Start(own, reset.AddHours(-5), reset, true, now);
                 }
                 else
                 {
@@ -905,7 +945,7 @@ namespace Semaphore
             else
             {
                 while (reset <= now) reset = reset.AddDays(7);
-                start = Start(list, reset.AddDays(-7), reset, false, now);
+                start = Start(own, reset.AddDays(-7), reset, false, now);
             }
             v.Reset = reset;
             if (a.At >= start && a.At < reset)

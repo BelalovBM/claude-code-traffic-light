@@ -125,6 +125,32 @@ namespace Semaphore
                 parts.Add(auto);
                 Control where = ClaudeWhere();
                 parts.Add(where);
+                // Said only when Claude Code is set up not to fetch the figures of the limits (its non-essential traffic
+                // switched off, wherever). The user still sees the limits in Claude Code; only the program misses them,
+                // and gets them by itself when refining, just above, is on: so the line informs, or points to that
+                // switch, never to Claude Code's settings. "Why" opens the readme for whoever wants the details.
+                Traffic.Source traffic = Traffic.Find();
+                LinkLabel trafficNote = null;
+                Action<bool> trafficText = null;
+                if (traffic != Traffic.Source.None)
+                {
+                    trafficNote = new LinkLabel { AutoSize = true, Tag = "muted", LinkColor = Palette.Link, ActiveLinkColor = Palette.LinkActive };
+                    trafficNote.LinkClicked += (s, e) =>
+                    {
+                        try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(AppInfo.RepoUrl + "#if-the-limits-do-not-show") { UseShellExecute = true }); }
+                        catch { }
+                    };
+                    trafficText = on =>
+                    {
+                        trafficNote.Links.Clear();
+                        if (traffic == Traffic.Source.Policy) { trafficNote.Text = Loc.T("limits.auto.policy"); return; }
+                        string text = Loc.T(on ? "limits.auto.traffic" : "limits.auto.traffic.off"), why = Loc.T("link.why");
+                        trafficNote.Text = text + "  " + why;
+                        trafficNote.Links.Add(text.Length + 2, why.Length);
+                    };
+                    trafficText(cfg.LimitsAutoRefresh);
+                    parts.Add(trafficNote);
+                }
                 foreach (Control part in parts)
                 {
                     part.Margin = Ui.Pad(24, 3, 3, 3);
@@ -134,13 +160,22 @@ namespace Semaphore
                     c.Controls.Add(part);
                 }
                 where.Margin = Ui.Pad(48, 0, 3, 6);
+                if (trafficNote != null)
+                {
+                    trafficNote.Margin = Ui.Pad(48, 0, 3, 6);
+                    trafficNote.MaximumSize = new Size(RowWidth - Ui.S(48), 0);
+                }
                 where.Enabled = cfg.LimitsShow && cfg.LimitsAutoRefresh;
                 master.CheckedChanged += (s, e) =>
                 {
                     foreach (Control part in parts) part.Enabled = master.Checked;
                     where.Enabled = master.Checked && auto.Checked;
                 };
-                auto.CheckedChanged += (s, e) => where.Enabled = master.Checked && auto.Checked;
+                auto.CheckedChanged += (s, e) =>
+                {
+                    where.Enabled = master.Checked && auto.Checked;
+                    if (trafficText != null) trafficText(auto.Checked);
+                };
                 Details(c, Loc.T("limits.hint"), Loc.T("limits.hint.estimate"));
                 c.Controls.Add(StatsLink());
             });

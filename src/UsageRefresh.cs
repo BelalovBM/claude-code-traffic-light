@@ -193,6 +193,11 @@ namespace Semaphore
             return changed && !OnlyHeader(text) ? UsageOutcome.Saved : UsageOutcome.None;
         }
 
+        // Claude Code's /usage in print mode: not kept as a session, no hooks run, and non-essential traffic allowed
+        // for this run (an empty value switches it off, see Traffic.IsOn).
+        internal static readonly string Args = "-p \"/usage\" --no-session-persistence --settings \"{\\\"disableAllHooks\\\":true,\\\"env\\\":{\\\""
+            + Traffic.Variable + "\\\":\\\"\\\"}}\"";
+
         // Runs /usage once (on a worker thread: it takes a few seconds) and says in the log how it went. Null when the
         // figures came, otherwise why not, in words for the user; "passing" when Claude Code worked but had no figures.
         internal static string Run(string chosen, out bool passing)
@@ -201,7 +206,7 @@ namespace Semaphore
             string claude = FindClaude(chosen);
             if (claude == null) { Log.Write("Usage limits: no Claude Code found to run /usage"); return Loc.T("limits.auto.noclaude"); }
             long before = FetchedAt();
-            string args = "-p \"/usage\" --no-session-persistence --settings \"{\\\"disableAllHooks\\\":true}\"";
+            string args = Args;
             bool cmd = claude.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase);
             var psi = new ProcessStartInfo(cmd ? Path.Combine(Environment.SystemDirectory, "cmd.exe") : claude,
                 cmd ? "/d /s /c \"\"" + claude + "\" " + args + "\"" : args)
@@ -219,6 +224,12 @@ namespace Semaphore
             // would sign in from, and save its figures to, the usual folder instead.
             string home = ClaudeHome.ConfigDirForChild;
             if (home != null) psi.EnvironmentVariables["CLAUDE_CONFIG_DIR"] = home;
+            // Non-essential traffic switched off leaves /usage without figures: for this one run it is allowed, both
+            // in the environment and over the settings file (see Traffic). A policy of the organization stays above.
+            psi.EnvironmentVariables.Remove(Traffic.Variable);
+            Traffic.Source traffic = Traffic.Find();
+            if (traffic == Traffic.Source.Settings || traffic == Traffic.Source.Environment)
+                Log.Write("Usage limits: " + Traffic.Variable + " is set (" + traffic.ToString().ToLowerInvariant() + "), allowed for this /usage only");
             var watch = Stopwatch.StartNew();
             try
             {

@@ -35,6 +35,11 @@ namespace Semaphore
             return link;
         }
 
+        // The link of a newer version: it updates the program, or, for a copy installed by winget for all users, copies
+        // the command.
+        static readonly object UpdateLink = new object();
+        static readonly object WingetLink = new object();
+
         // Two separate blocks: what the program is, and (in a card) how to support it.
         void AboutPage(FlowLayoutPanel p)
         {
@@ -64,16 +69,17 @@ namespace Semaphore
                     if (answer.IsDisposed) return;
                     if (r.Error != null)
                     {
-                        answer.Text = Loc.T("about.update.failed");
+                        answer.Text = Loc.T(r.FromWinget ? "about.update.failed.winget" : "about.update.failed");
                         answer.ForeColor = Palette.StatusWarn;
                     }
                     else if (r.Newer)
                     {
-                        answer.Text = Loc.T("about.update.newer", r.Latest);
+                        // "Update" (see TrayApp.UpdateNow); a copy installed by winget for all users gets the command.
+                        bool command = AppInfo.WingetMachineWide;
+                        answer.Text = Loc.T(command ? "about.update.newer.winget" : "about.update.newer", r.Latest);
                         answer.ForeColor = Theme.Fore;
-                        string url = r.Url ?? AppInfo.RepoUrl + "/releases/latest";
                         answer.Links.Clear();
-                        answer.Links.Add(0, answer.Text.Length, url);
+                        answer.Links.Add(0, answer.Text.Length, command ? WingetLink : UpdateLink);
                     }
                     else
                     {
@@ -84,6 +90,19 @@ namespace Semaphore
             };
             answer.LinkClicked += (s, e) =>
             {
+                if (e.Link.LinkData == UpdateLink)
+                {
+                    app.UpdateNow();
+                    return;
+                }
+                if (e.Link.LinkData == WingetLink)
+                {
+                    try { Clipboard.SetText(AppInfo.WingetUpgrade); } catch { }
+                    answer.Links.Clear();
+                    answer.Text = Loc.T("about.update.copied", AppInfo.WingetUpgrade);
+                    answer.ForeColor = Theme.Fore;
+                    return;
+                }
                 var url = e.Link.LinkData as string;
                 if (url == null) return;
                 try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true }); }

@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.9.16 (beta)
+
+**New**
+- **Update from the menu**: a newer version gets **Update** in its notice, at the top of the menu and on the About page. A copy downloaded from GitHub downloads the new file, checks it against the release's `SHA256SUMS.txt` and swaps itself by renaming: the hooks, autostart and shortcuts keep their path, and sessions may go on running. A copy installed with winget runs `winget upgrade` in a window that says what happens, tries again while a hook of Claude Code holds the file, and starts the program again in any case. Installed by winget for all users, it offers the command to run as administrator. The settings and the history are kept.
+
+**Changed**
+- **A copy installed with winget hears of a new version from winget** (`winget show`), not from GitHub: it is told of a version only once winget can install it, days after the releases page.
+
+**Fixed**
+- **The limits stayed hidden with Claude Code's non-essential traffic switched off** (`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`): Claude Code then fetches neither the figures of `/usage` nor the plan of the account, and the program took the sign-in for one without a subscription. A subscription is now told by its billing as well, and the program's background `/usage` is allowed that one request, for that run only (the other sessions keep the setting); the Notifications page says so. Under a policy of the organization that forbids it, the program shows no limits rather than an estimate it can never correct, and says why.
+- **Opening `/usage` or `/config` turned a session red** ("waiting for you") until its next action: Claude Code marks a session as waiting while a window of its own is open. Such a window no longer counts, and a wait learnt from Claude Code's list of sessions ends when the list says the session no longer waits.
+- After signing in to Claude Code with another account, the window of the limits was counted from the figures of the old one.
+- Without exact figures, the menu also points to refining the limits by itself, and with the non-essential traffic switched off the Notifications page says that your own `/usage` gets no figures. The variable is also found where VS Code passes it to the Claude Code of its extension (`claudeCode.environmentVariables`): `/usage` in the extension then shows the figures but saves none.
+
 ## 0.9.15 (beta)
 
 **Fixed**

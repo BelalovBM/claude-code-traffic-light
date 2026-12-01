@@ -29,6 +29,7 @@ namespace Semaphore.Tests
             Group("hook events", HookEvents);
             Group("the window of a session", WindowOfSession);
             Group("session states", SessionStates);
+            Group("the registry of sessions", RegistryWaiting);
             Group("background wait", BackgroundWait);
             Group("stop on an error", StopFailure);
             Group("transcripts", Transcripts);
@@ -41,6 +42,9 @@ namespace Semaphore.Tests
             Group("shortcut", Shortcut);
             Group("languages", Languages);
             Group("Claude Code's folder", ClaudeFolder);
+            Group("a copy from winget", FromWinget);
+            Group("non-essential traffic", NonessentialTraffic);
+            Group("updating", Updating);
 
             Console.WriteLine();
             Console.WriteLine(passed + " passed, " + failed + " failed");
@@ -156,6 +160,50 @@ namespace Semaphore.Tests
             Check("session end removes it", c.New == null && store.Find("st1") == null && store.Overall() == Level.None);
             c = Apply(store, "{\"hook_event_name\":\"Stop\",\"session_id\":\"\",\"cwd\":\"C:\\\\X\",\"unknown\":1}");
             Check("an event without a known name of its own is still handled safely", c == null || c.Session != null);
+        }
+
+        // ---- Claude Code's registry of sessions: "waiting" and what for ----
+
+        static RegistryEntry Registry(string id, string status, string waitingFor = null)
+        {
+            // Written after the last hook event, as the registry has to be to count.
+            return new RegistryEntry { SessionId = id, Status = status, WaitingFor = waitingFor, Updated = DateTime.Now.AddSeconds(10) };
+        }
+
+        static void RegistryWaiting()
+        {
+            var store = new SessionStore();
+            string b = "\"session_id\":\"rg1\",\"cwd\":\"C:\\\\Proj\"";
+            Apply(store, "{\"hook_event_name\":\"UserPromptSubmit\"," + b + ",\"prompt\":\"go\"}");
+            Apply(store, "{\"hook_event_name\":\"Stop\"," + b + "}");
+            Session s = store.Find("rg1");
+            Check("a window the user opened (/usage) is no wait for the user",
+                !store.SettleWaiting(Registry("rg1", "waiting", "dialog open")) && s.State == State.Idle && store.Overall() == Level.Idle);
+            Check("a question is", store.SettleWaiting(Registry("rg1", "waiting", "input needed")) && s.State == State.Waiting && s.WaitingByRegistry);
+            Check("the registry saying idle again ends that wait", store.SettleBack(Registry("rg1", "idle")) && s.State == State.Idle && !s.WaitingByRegistry);
+            store.SettleWaiting(Registry("rg1", "waiting", "input needed"));
+            Check("a dialog opened after the answer ends it too", store.SettleBack(Registry("rg1", "waiting", "dialog open")) && s.State == State.Idle);
+            store.SettleWaiting(Registry("rg1", "waiting", "input needed"));
+            Check("busy after the answer means working", store.SettleBack(Registry("rg1", "busy")) && s.State == State.Working);
+            Check("a version that does not say what for still counts as waiting",
+                Registry("x", "waiting").AsksUser && !Registry("x", "waiting", "dialog open").AsksUser && !Registry("x", "idle").AsksUser);
+
+            // A wait a hook told about is ended by the hooks, not by the registry.
+            string b2 = "\"session_id\":\"rg2\",\"cwd\":\"C:\\\\Proj\"";
+            Apply(store, "{\"hook_event_name\":\"UserPromptSubmit\"," + b2 + ",\"prompt\":\"go\"}");
+            Apply(store, "{\"hook_event_name\":\"Notification\"," + b2 + ",\"notification_type\":\"permission_prompt\",\"message\":\"Claude needs your permission\"}");
+            Check("a wait from a hook is not ended by the registry", !store.SettleBack(Registry("rg2", "idle")) && store.Find("rg2").State == State.Waiting);
+            Apply(store, "{\"hook_event_name\":\"PostToolUse\"," + b2 + "}");
+            store.SettleWaiting(Registry("rg2", "waiting", "input needed"));
+            Apply(store, "{\"hook_event_name\":\"PreToolUse\"," + b2 + "}");
+            Check("a hook after a wait from the registry speaks for the session", !store.Find("rg2").WaitingByRegistry && store.Find("rg2").State == State.Working);
+
+            // A session found already running, before any hook.
+            var found = store.Adopt(new RegistryEntry { SessionId = "rg3", Status = "waiting", WaitingFor = "dialog open", Updated = DateTime.Now });
+            Check("found with a dialog open, it is done, not waiting", found.State == State.Idle && !found.WaitingByRegistry);
+            found = store.Adopt(new RegistryEntry { SessionId = "rg4", Status = "waiting", WaitingFor = "input needed", Updated = DateTime.Now });
+            Check("found asking, it waits, and the registry ends that", found.State == State.Waiting && found.WaitingByRegistry
+                && store.SettleBack(Registry("rg4", "idle")) && found.State == State.Idle);
         }
 
         // ---- a turn ended by an API error ----
@@ -657,6 +705,11 @@ namespace Semaphore.Tests
                 UsageTracker.NoSubscriptionIn("{\"oauthAccount\":{\"emailAddress\":\"x\"}}")
                 && !UsageTracker.NoSubscriptionIn("{\"oauthAccount\":{\"organizationType\":\"claude_pro\"}}")
                 && !UsageTracker.NoSubscriptionIn("{\"cachedUsageUtilization\":{\"fetchedAtMs\":1}}"));
+            // With its non-essential traffic switched off, Claude Code fetches no profile: no plan, no figures, but the
+            // billing kind of the sign-in is there.
+            Check("a subscription is also told by its billing, without plan and figures",
+                !UsageTracker.NoSubscriptionIn("{\"oauthAccount\":{\"accountUuid\":\"a1\",\"billingType\":\"stripe_subscription\"}}")
+                && UsageTracker.NoSubscriptionIn("{\"oauthAccount\":{\"accountUuid\":\"a1\",\"billingType\":\"prepaid\"}}"));
             string head = "You are currently using your subscription to power your Claude Code usage\n\n";
             Check("the figures of /usage are read from either line",
                 UsageRefresh.Figures(head + "Current session: 30% used · resets 10pm\nCurrent week (all models): 23% used · resets Oct 21") == "5 hours 30%, week 23%"
@@ -735,6 +788,21 @@ namespace Semaphore.Tests
             Check("the cached figures are read from ~/.claude.json", a != null && a.Five == 27 && a.Week == 47
                 && a.FiveReset == new DateTime(2026, 10, 10, 16, 49, 59, 771, DateTimeKind.Utc), a == null ? "null" : a.FiveReset.ToString("o"));
             Check("a file without them gives nothing", UsageTracker.ParseCache("{\"a\":1}") == null);
+
+            // The account: the figures name it, and ~/.claude.json names the one signed in.
+            Check("the figures keep the account they belong to", a != null && a.Account == "u");
+            Check("the account signed in is read from oauthAccount, not from elsewhere in the file",
+                UsageTracker.ParseAccount("{\"cachedUsageUtilization\":{\"accountUuid\":\"old\"},\"oauthAccount\":{\"emailAddress\":\"x\",\"accountUuid\":\"new\"}}") == "new"
+                && UsageTracker.ParseAccount("{\"cachedUsageUtilization\":{\"accountUuid\":\"old\"}}") == null);
+            var mine = new UsageAnchor { AtMs = 3, Account = "new" };
+            var foreign = new UsageAnchor { AtMs = 2, Account = "old" };
+            var before = new UsageAnchor { AtMs = 1 };
+            var all = new List<UsageAnchor> { before, foreign, mine };
+            Check("the window is counted from figures of the account signed in and those saved before accounts were noted",
+                UsageTracker.OfAccount(all, "new").SequenceEqual(new[] { before, mine })
+                && UsageTracker.OfAccount(all, null).Count == 3);
+            Check("the same figures of two accounts are not one",
+                !UsageTracker.SameFigures(new UsageAnchor { Five = 40, Week = 20, Account = "old" }, new UsageAnchor { Five = 40, Week = 20, Account = "new" }));
         }
 
         static void NewVersions()
@@ -836,6 +904,109 @@ namespace Semaphore.Tests
         static string Placeholders(string text)
         {
             return string.Join(",", Regex.Matches(text, @"\{(\d+)\}").Cast<Match>().Select(m => m.Groups[1].Value).Distinct().OrderBy(x => x));
+        }
+
+        static void Updating()
+        {
+            // What "winget show" prints, in English and in a Windows in Russian.
+            string en = "Found Claude Code Traffic Light [BelalovBM.ClaudeCodeTrafficLight]\r\nVersion: 0.9.16\r\nPublisher: BelalovBM\r\n";
+            string ru = "Найдено Claude Code Traffic Light [BelalovBM.ClaudeCodeTrafficLight]\nВерсия: 0.9.16\nИздатель: BelalovBM\n";
+            Check("the version winget would install is read whatever the language of Windows",
+                Updates.ParseWingetVersion(en) == "0.9.16" && Updates.ParseWingetVersion(ru) == "0.9.16");
+            Check("no package or no version line gives nothing",
+                Updates.ParseWingetVersion("No package found matching input criteria.") == null
+                && Updates.ParseWingetVersion("Found Claude Code Traffic Light [BelalovBM.ClaudeCodeTrafficLight]\nPublisher: BelalovBM\nDescription: 1.2.3 is not a label\n") == null
+                && Updates.ParseWingetVersion(null) == null);
+            Check("another package's version is not taken",
+                Updates.ParseWingetVersion("Found Other [Other.Tool]\nVersion: 9.9.9\n") == null);
+
+            string sums = "53c40a3dd9632990c06b1c28906f97abe9143f24b9b49b2cc4a3d36347c6f4fb  ClaudeCodeTrafficLight.exe\r\n"
+                + "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986  LICENSE\r\n";
+            Check("the checksum of the program's file is read from SHA256SUMS.txt",
+                Updates.ParseSum(sums, "ClaudeCodeTrafficLight.exe") == "53c40a3dd9632990c06b1c28906f97abe9143f24b9b49b2cc4a3d36347c6f4fb"
+                && Updates.ParseSum(sums, "README.md") == null && Updates.ParseSum(null, "x") == null);
+
+            // The swap of the files, on files of a test folder.
+            string dir = Path.Combine(Path.GetTempPath(), "cctl-swap-" + Guid.NewGuid().ToString("N").Substring(0, 8));
+            Directory.CreateDirectory(dir);
+            try
+            {
+                string exe = Path.Combine(dir, "ClaudeCodeTrafficLight.exe");
+                File.WriteAllText(exe, "old");
+                File.WriteAllText(exe + ".new", "new");
+                File.WriteAllText(exe + ".old", "older");
+                Check("the new file takes the program's name and the program becomes .old",
+                    SelfUpdate.Swap(exe, exe + ".new") == null && File.ReadAllText(exe) == "new" && File.ReadAllText(exe + ".old") == "old" && !File.Exists(exe + ".new"));
+                Check("the hash of a file is its SHA-256 in lower case",
+                    SelfUpdate.Sha256(exe) == "11507a0e2f5e69d5dfa40a62a1bd7b6ee57e6bcd85c67c9b8431b36fff21c437");
+                File.WriteAllText(exe + ".new", "newer");
+                using (File.Open(exe, FileMode.Open, FileAccess.Read, FileShare.None))
+                    Check("a program file that cannot be moved leaves everything as it was",
+                        SelfUpdate.Swap(exe, exe + ".new") != null && !File.Exists(exe + ".new"));
+                Check("... and the program's file is still there", File.ReadAllText(exe) == "new");
+            }
+            finally { try { Directory.Delete(dir, true); } catch { } }
+
+            // The window of winget's update.
+            Check("every kind of single quote is doubled for PowerShell", SelfUpdate.Q("l'heure ’x’") == "'l''heure ’’x’’'");
+            string script = SelfUpdate.Script(4242, @"C:\Users\someone\AppData\Local\Microsoft\WinGet\Packages\BelalovBM.ClaudeCodeTrafficLight_x\ClaudeCodeTrafficLight.exe", "0.9.15", "0.9.16");
+            Check("the window waits for the program, runs winget for this package, tries again and starts the program in any case",
+                script.Contains("Get-Process -Id 4242") && script.Contains("winget upgrade --id BelalovBM.ClaudeCodeTrafficLight --exact --source winget --silent")
+                && script.Contains("$i -le " + SelfUpdate.Attempts) && script.Contains("$code -eq " + SelfUpdate.NotApplicable)
+                && script.IndexOf("Start-Process -FilePath", StringComparison.Ordinal) > script.IndexOf("Remove-Item -LiteralPath", StringComparison.Ordinal)
+                && script.IndexOf("Start-Process -FilePath", StringComparison.Ordinal) < script.IndexOf("if ($code -eq 0) { Write-Host", StringComparison.Ordinal));
+            Check("winget's code for no newer version is the one it gives", SelfUpdate.NotApplicable == unchecked((int)0x8A15002B));
+
+            // What the notice after the start says: the version running decides.
+            Check("done when winget succeeded and the new version runs", SelfUpdate.Outcome(0, "0.9.15", "0.9.16", "0.9.16")[0] == Loc.T("update.done.title", "0.9.16"));
+            Check("not done when winget said yes but the old version still runs", SelfUpdate.Outcome(0, "0.9.15", "0.9.16", "0.9.15")[0] == Loc.T("update.failed.title"));
+            Check("not done on an error code, which is shown",
+                SelfUpdate.Outcome(SelfUpdate.NotApplicable, "0.9.15", "0.9.16", "0.9.15")[1].Contains("0x8A15002B"));
+
+            string pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+            Check("a copy under Program Files is one for all users",
+                AppInfo.UnderProgramFiles(Path.Combine(pf, @"WinGet\Packages\BelalovBM.ClaudeCodeTrafficLight_x\ClaudeCodeTrafficLight.exe"))
+                && !AppInfo.UnderProgramFiles(@"C:\Users\someone\AppData\Local\Microsoft\WinGet\Packages\BelalovBM.ClaudeCodeTrafficLight_x\ClaudeCodeTrafficLight.exe")
+                && !AppInfo.UnderProgramFiles(pf + "Fake\\x.exe"));
+        }
+
+        static void NonessentialTraffic()
+        {
+            string v = Traffic.Variable;
+            Check("the value is read from the env block of a settings file",
+                Traffic.ValueIn("{\"env\":{\"HTTPS_PROXY\":\"x\",\"" + v + "\": \"1\"},\"hooks\":{}}") == "1"
+                && Traffic.ValueIn("{\"env\":{\"" + v + "\":1}}") == "1"
+                && Traffic.ValueIn("{\"env\":{\"DISABLE_TELEMETRY\":\"1\"}}") == null
+                && Traffic.ValueIn(null) == null);
+            // Claude Code tests the variable for being non-empty.
+            Check("any value but an empty one switches it on, \"0\" and \"false\" too",
+                Traffic.IsOn("1") && Traffic.IsOn("0") && Traffic.IsOn("false") && !Traffic.IsOn("") && !Traffic.IsOn(null)
+                && !Traffic.IsOn(Traffic.ValueIn("{\"env\":{\"" + v + "\":null}}")));
+            string vscode = "{\n  \"claudeCode.preferredLocation\": \"panel\",\n  \"claudeCode.environmentVariables\": [\n"
+                + "    { \"name\": \"HTTPS_PROXY\", \"value\": \"http://127.0.0.1:1\" },\n"
+                + "    { \"name\": \"" + v + "\", \"value\": \"1\" }\n  ]\n}";
+            Check("the variable is read from the Claude Code list of VS Code's settings, in either order of the fields",
+                Traffic.ValueInEditor(vscode) == "1"
+                && Traffic.ValueInEditor("{\"claudeCode.environmentVariables\":[{\"value\":\"yes\",\"name\":\"" + v + "\"}]}") == "yes"
+                && Traffic.ValueInEditor("{\"claudeCode.environmentVariables\":[{\"name\":\"DISABLE_TELEMETRY\",\"value\":\"1\"}]}") == null
+                && Traffic.ValueInEditor("{\"terminal.integrated.env.windows\":{\"" + v + "\":\"1\"}}") == null
+                && Traffic.ValueInEditor(null) == null);
+            Check("the program's /usage gives the variable an empty value and runs no hooks",
+                UsageRefresh.Args.Contains("--settings \"{\\\"disableAllHooks\\\":true,\\\"env\\\":{\\\"" + v + "\\\":\\\"\\\"}}\"")
+                && UsageRefresh.Args.StartsWith("-p \"/usage\" --no-session-persistence", StringComparison.Ordinal), UsageRefresh.Args);
+        }
+
+        static void FromWinget()
+        {
+            string user = @"C:\Users\someone\AppData\Local\Microsoft\WinGet\Packages\BelalovBM.ClaudeCodeTrafficLight_Microsoft.Winget.Source_8wekyb3d8bbwe\ClaudeCodeTrafficLight.exe";
+            Check("a per-user winget install is recognised", AppInfo.FromWinget(user));
+            Check("a machine-wide one too", AppInfo.FromWinget(@"C:\Program Files\WinGet\Packages\BelalovBM.ClaudeCodeTrafficLight_Microsoft.Winget.Source_8wekyb3d8bbwe\ClaudeCodeTrafficLight.exe"));
+            Check("whatever the case of the letters", AppInfo.FromWinget(user.ToLowerInvariant()));
+            Check("a copy kept anywhere else is not", !AppInfo.FromWinget(@"D:\Programs\ClaudeCodeTrafficLight\ClaudeCodeTrafficLight.exe")
+                && !AppInfo.FromWinget(@"C:\Users\someone\Downloads\ClaudeCodeTrafficLight.exe") && !AppInfo.FromWinget(null));
+            Check("another winget package is not", !AppInfo.FromWinget(@"C:\Users\someone\AppData\Local\Microsoft\WinGet\Packages\Other.Tool_Microsoft.Winget.Source_8wekyb3d8bbwe\ClaudeCodeTrafficLight.exe"));
+            Check("the command names the package", AppInfo.WingetUpgrade == "winget upgrade --id BelalovBM.ClaudeCodeTrafficLight");
+            Check("the tests do not run as a winget copy", !AppInfo.InstalledByWinget);
         }
 
         static void ClaudeFolder()

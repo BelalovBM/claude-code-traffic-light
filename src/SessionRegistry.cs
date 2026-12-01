@@ -10,8 +10,16 @@ namespace Semaphore
     {
         public int Pid;
         public string SessionId, Cwd, Status, Kind, Version;
+        // What a "waiting" session waits for, as Claude Code words it ("input needed", "dialog open"...); null in
+        // versions that do not write it.
+        public string WaitingFor;
         public long ProcStart;
         public DateTime Updated;
+
+        // Whether the session waits for an answer of the user. Claude Code also says "waiting", with "dialog open",
+        // while a window of its own is open: one the user opened (/usage, /config) or one that only informs. A window
+        // that does need an answer is announced by a Notification hook as well, so the registry is not needed for it.
+        public bool AsksUser { get { return Status == "waiting" && WaitingFor != "dialog open"; } }
     }
 
     // Claude Code keeps a small file per running process in ~/.claude/sessions (session id, folder,
@@ -53,6 +61,7 @@ namespace Semaphore
                             SessionId = Str(d, "sessionId"),
                             Cwd = Str(d, "cwd"),
                             Status = Str(d, "status"),
+                            WaitingFor = Str(d, "waitingFor"),
                             Kind = Str(d, "kind"),
                             Version = Str(d, "version"),
                             ProcStart = Num(d, "procStart"),

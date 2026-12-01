@@ -164,6 +164,9 @@ namespace Semaphore
         public DateTime GraceUntil;
         // What the session is waiting for, read from its transcript when no hook told about it.
         public Approvals.Request Orphan;
+        // The wait was learnt from Claude Code's registry, not from a hook: no hook will end it either, so the
+        // registry is followed back out of it (see SettleBack).
+        public bool WaitingByRegistry;
         // The wait (identified by when it began) for which the program has had the request itself; its question
         // is not looked up in the transcript again once the request has expired or was dismissed.
         public DateTime AskedSince;
@@ -264,7 +267,8 @@ namespace Semaphore
             {
                 Id = r.SessionId,
                 Cwd = r.Cwd,
-                State = r.Status == "busy" ? State.Working : r.Status == "waiting" ? State.Waiting : State.Idle,
+                State = r.Status == "busy" ? State.Working : r.AsksUser ? State.Waiting : State.Idle,
+                WaitingByRegistry = r.AsksUser,
                 Since = since,
                 TaskStart = since,
                 LastEvent = now,
@@ -297,11 +301,29 @@ namespace Semaphore
         {
             Session s;
             if (string.IsNullOrEmpty(r.SessionId) || !map.TryGetValue(r.SessionId, out s)) return false;
-            if (s.State == State.Waiting || r.Status != "waiting") return false;
+            if (s.State == State.Waiting || !r.AsksUser) return false;
             if (r.Updated <= s.LastEvent.AddSeconds(3)) return false;
             s.State = State.Waiting;
             s.Since = DateTime.Now;
             s.WaitingNotified = false;
+            s.WaitingByRegistry = true;
+            return true;
+        }
+
+        // A wait learnt from the registry ends when the registry says the session no longer waits for the user (the
+        // question was answered in the window, the dialog closed): no hook tells about that. Back to working when it
+        // is busy, otherwise to done.
+        public bool SettleBack(RegistryEntry r)
+        {
+            Session s;
+            if (string.IsNullOrEmpty(r.SessionId) || !map.TryGetValue(r.SessionId, out s)) return false;
+            if (s.State != State.Waiting || !s.WaitingByRegistry || r.AsksUser) return false;
+            if (r.Status != "idle" && r.Status != "busy" && r.Status != "waiting") return false;
+            if (r.Updated <= s.LastEvent.AddSeconds(3)) return false;
+            s.State = r.Status == "busy" ? State.Working : State.Idle;
+            s.Since = DateTime.Now;
+            s.WaitingByRegistry = false;
+            s.Orphan = null;
             return true;
         }
 
@@ -398,6 +420,8 @@ namespace Semaphore
 
             if (!string.IsNullOrEmpty(e.Cwd)) s.Cwd = e.Cwd;
             s.LastEvent = now;
+            // A hook speaks for the session from now on, the registry no longer does.
+            s.WaitingByRegistry = false;
 
             if (!string.IsNullOrEmpty(e.TranscriptPath)) s.TranscriptPath = e.TranscriptPath;
             if (e.Name == "StopFailure")
