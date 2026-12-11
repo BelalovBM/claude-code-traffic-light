@@ -17,21 +17,22 @@ namespace Semaphore
             {
                 c.Controls.Add(Check(Loc.T("chk.cost.show"), cfg.CostShow, v => cfg.CostShow = v));
                 c.Controls.Add(Check(Loc.T("chk.prices.auto"), cfg.PricesAuto, v => cfg.PricesAuto = v));
-                // The prices in a part of the card that scrolls by itself: it keeps the height it has with More closed,
-                // so opening More (or a longer result) does not lengthen the page. Room for the scroll bar is kept
-                // from the start, so nothing moves when it appears.
-                int full = RowWidth;
-                var area = new Panel { AutoScroll = true, Width = full, Margin = Ui.Pad(0) };
+                // The list of models scrolls in a box of its own, under headings that stay put; the box is as high as
+                // the window leaves free, so the page itself does not scroll (FitPriceArea).
+                int sb = SystemInformation.VerticalScrollBarWidth;
+                int inner = RowWidth - sb - Ui.S(8);
+                var head = Column(RowWidth, Ui.Pad(0));
+                c.Controls.Add(head);
+                var area = new Panel { Width = RowWidth, Height = Ui.S(200), Margin = Ui.Pad(0), Tag = "price-area" };
                 area.HorizontalScroll.Maximum = 0;
                 area.HorizontalScroll.Enabled = false;
                 area.HorizontalScroll.Visible = false;
-                RowWidth = full - SystemInformation.VerticalScrollBarWidth - Ui.S(4);
-                var inner = Column(RowWidth, Ui.Pad(0));
-                area.Controls.Add(inner);
+                area.AutoScroll = true;
+                Native.ThemeScrollBars(area);
+                var table = Column(inner + Ui.S(6), Ui.Pad(0));
+                area.Controls.Add(table);
                 c.Controls.Add(area);
-                c = inner;
-                var table = Column(RowWidth, Ui.Pad(0));
-                c.Controls.Add(table);
+                c.Controls.Add(Note(Loc.T("prices.unit")));
                 var buttons = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Margin = Ui.Pad(0, 6, 0, 0), MaximumSize = new Size(RowWidth, 0) };
                 var load = new Button { Text = Loc.T("btn.prices.load"), AutoSize = true, Margin = Ui.Pad(3, 0, 8, 3) };
                 var reset = new Button { Text = Loc.T("btn.prices.reset"), AutoSize = true, Margin = Ui.Pad(0, 0, 8, 3) };
@@ -46,18 +47,20 @@ namespace Semaphore
 
                 // The rows are built again after a change of the prices, later than the card: with the card's width
                 // taken now, and in the colours of the card.
-                int width = RowWidth;
+                Control more = null;
                 Action fill = null;
                 fill = () =>
                 {
                     table.SuspendLayout();
-                    foreach (Control old in table.Controls.Cast<Control>().ToList()) old.Dispose();
+                    foreach (Control old in head.Controls.Cast<Control>().Concat(table.Controls.Cast<Control>()).ToList()) old.Dispose();
+                    head.Controls.Clear();
                     table.Controls.Clear();
                     int saved = RowWidth;
-                    RowWidth = width;
-                    try { BuildPriceRows(table, () => reset.Enabled = ApiPrices.AnyKept); }
+                    RowWidth = inner;
+                    try { BuildPriceRows(head, table, () => reset.Enabled = ApiPrices.AnyKept); }
                     finally { RowWidth = saved; }
                     table.ResumeLayout();
+                    FitPriceArea(area, more);
                     reset.Enabled = ApiPrices.AnyKept;
                     Control card = table;
                     while (card != null && !(card is CardPanel)) card = card.Parent;
@@ -92,41 +95,72 @@ namespace Semaphore
                 };
 
                 // Where the loaded prices come from and where to check them, under More: the card stays short.
-                Control more = Details(c, Note(Loc.T("prices.own")), Note(Loc.T("prices.source")),
+                more = Details(c, Note(Loc.T("prices.own")), Note(Loc.T("prices.source")),
                     WebLink(ApiPrices.LiteLlmPage.Replace("https://", ""), ApiPrices.LiteLlmPage),
                     Note(Loc.T("prices.check")),
                     WebLink(ApiPrices.AnthropicPage.Replace("https://", ""), ApiPrices.AnthropicPage));
-                RowWidth = full;
-
-                // The height of the part: what it needs with More closed and at most five models (the page then fits a
-                // 1080-point screen), again after the rows change; more models scroll, as the sessions in the
-                // statistics do. Opened, More is scrolled into sight; closed, the part goes back to its top.
-                Action fit = () =>
+                c.Controls.Add(StatsLink());
+                // The list keeps its height when More opens or closes (room for More is kept from the start); only
+                // another height of the window changes it.
+                pageShown = () =>
                 {
-                    if (more.Visible) return;
-                    int height = inner.GetPreferredSize(Size.Empty).Height;
-                    // The table: a heading, a row per model, the note under them.
-                    int models = table.Controls.Count - 2;
-                    if (models > VisiblePriceRows)
+                    FitPriceArea(area, more);
+                    int last = content.ClientSize.Height;
+                    content.ClientSizeChanged += (s, e) =>
                     {
-                        Control row = table.Controls[1];
-                        height -= (models - VisiblePriceRows) * (row.GetPreferredSize(Size.Empty).Height + row.Margin.Vertical);
-                    }
-                    area.Height = height;
+                        if (content.ClientSize.Height == last) return;
+                        last = content.ClientSize.Height;
+                        FitPriceArea(area, more);
+                    };
                 };
-                fit();
-                inner.SizeChanged += (s, e) => fit();
-                more.VisibleChanged += (s, e) =>
-                {
-                    if (more.Visible) BeginInvoke((Action)(() => area.AutoScrollPosition = new Point(0, inner.Height)));
-                    else area.AutoScrollPosition = Point.Empty;
-                };
-                Native.ThemeScrollBars(area);
-                ((FlowLayoutPanel)area.Parent).Controls.Add(StatsLink());
             });
         }
 
-        const int VisiblePriceRows = 5;
+        static FlowLayoutPanel PageOf(Control c)
+        {
+            Control at = c;
+            while (at != null && !(at is CardPanel)) at = at.Parent;
+            return at == null ? null : at.Parent as FlowLayoutPanel;
+        }
+
+        // The list box of the prices gets the height the page leaves free with More open: all its rows if they fit,
+        // otherwise what is left after the rest of the card, in whole rows, and never less than a few rows (then the
+        // page scrolls, in a very small window). It does not change with More, so nothing on the page jumps. While the window measures its pages (FitContent) the page is not the one shown and the box keeps a
+        // few rows, so the prices do not make the window taller than the other pages do.
+        void FitPriceArea(Panel area, Control more)
+        {
+            if (area.IsDisposed || area.Controls.Count == 0) return;
+            Control rows = area.Controls[0];
+            int full = rows.GetPreferredSize(Size.Empty).Height + rows.Margin.Vertical;
+            int least = Math.Min(full, Ui.S(32) * 5);
+            FlowLayoutPanel pagePanel = PageOf(area);
+            int height;
+            if (pagePanel == null || pagePanel != content)
+                height = Math.Min(full, Ui.S(32) * 6);
+            else
+            {
+                pagePanel.PerformLayout();
+                int bottom = 0;
+                foreach (Control ctl in pagePanel.Controls)
+                    if (ctl.Visible) bottom = Math.Max(bottom, ctl.Bottom + ctl.Margin.Bottom);
+                int used = bottom - pagePanel.AutoScrollPosition.Y + pagePanel.Padding.Bottom;
+                if (more != null && !more.Visible) used += more.GetPreferredSize(new Size(more.Width, 0)).Height + more.Margin.Vertical;
+                int free = pagePanel.ClientSize.Height - (used - area.Height) - Ui.S(4);
+                // Down to the end of the last row that fits whole, so no half row shows under the list at first.
+                if (free < full)
+                {
+                    int whole = 0;
+                    foreach (Control row in rows.Controls)
+                    {
+                        int end = row.Bottom + row.Margin.Bottom;
+                        if (end <= free) whole = Math.Max(whole, end);
+                    }
+                    if (whole > 0) free = whole;
+                }
+                height = Math.Max(least, Math.Min(full, free));
+            }
+            if (height != area.Height) area.Height = height;
+        }
 
         // "Usage statistics": the same window from the card of the limits and from this one.
         Control StatsLink()
@@ -143,25 +177,58 @@ namespace Semaphore
             return link;
         }
 
-        // One row per model seen in the transcripts of the last 30 days (and each one with a price typed in): the
-        // three prices that matter, editable, and where they came from.
-        void BuildPriceRows(FlowLayoutPanel table, Action changed)
+        // The headings go to head, which stays put; one row per model to table, which scrolls: first those of the transcripts of the last 30 days (and each one with a price typed in),
+        // then the other models the program knows, newest first. The three prices that matter, editable, and where
+        // they came from.
+        void BuildPriceRows(FlowLayoutPanel head, FlowLayoutPanel table, Action changed)
         {
             var kept = ApiPrices.Kept();
-            var models = app.Usage.SeenModels()
-                .Concat(kept.Where(kv => kv.Value.Source == ApiPrices.FromYou).Select(kv => kv.Key))
-                .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(m => m, StringComparer.Ordinal).ToList();
-            if (models.Count == 0) { table.Controls.Add(Note(Loc.T("prices.none"))); return; }
+            var models = PriceModels(app.Usage.SeenModels(), kept.Where(kv => kv.Value.Source == ApiPrices.FromYou).Select(kv => kv.Key));
+            List<string> used = models.Key, others = models.Value;
             // The price columns are as wide as their longest heading ("Cache read"), at least as a number needs.
             int box = new[] { "prices.col.input", "prices.col.output", "prices.col.read" }
                 .Max(k => TextRenderer.MeasureText(Loc.T(k), Font).Width) + Ui.S(6);
             box = Math.Max(Ui.S(62), box);
             int from = Ui.S(110);
             int name = RowWidth - 3 * (box + Ui.S(8)) - from - Ui.S(8);
-            table.Controls.Add(PriceRow(name, box, from, new Label { Text = Loc.T("prices.col.model"), Tag = "muted" },
+            head.Controls.Add(PriceRow(name, box, from, new Label { Text = Loc.T("prices.col.model"), Tag = "muted" },
                 Loc.T("prices.col.input"), Loc.T("prices.col.output"), Loc.T("prices.col.read"), Loc.T("prices.col.from")));
             CultureInfo culture = Loc.Culture;
-            foreach (string model in models)
+            Action<string> group = text => table.Controls.Add(new Label
+            {
+                Text = text,
+                AutoSize = true,
+                Font = new Font(Font, FontStyle.Bold),
+                Margin = Ui.Pad(3, 8, 3, 2),
+            });
+            group(Loc.T("prices.group.used"));
+            if (used.Count == 0) table.Controls.Add(Note(Loc.T("prices.none")));
+            foreach (string model in used) AddPriceRow(table, model, name, box, from, culture, changed);
+            if (others.Count > 0) group(Loc.T("prices.group.other"));
+            foreach (string model in others) AddPriceRow(table, model, name, box, from, culture, changed);
+        }
+
+        // The two parts of the list: the models used (and typed in), in name order; then the built-in ones not among
+        // them, newest first. A dated name ("claude-haiku-4-5-20251001") counts as the model it extends.
+        internal static KeyValuePair<List<string>, List<string>> PriceModels(IEnumerable<string> seen, IEnumerable<string> typed)
+        {
+            var used = seen.Concat(typed).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(m => m, StringComparer.Ordinal).ToList();
+            var builtIn = ApiPrices.BuiltInModels.ToList();
+            // The built-in model each used name gets its price from: its own name, or the longest one it extends
+            // ("claude-opus-5-5-20261001" is "claude-opus-5-5", not "claude-opus-5").
+            var covered = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string u in used)
+            {
+                string match = builtIn.FirstOrDefault(m => m.Equals(u, StringComparison.OrdinalIgnoreCase))
+                    ?? builtIn.Where(m => u.StartsWith(m + "-", StringComparison.OrdinalIgnoreCase)).OrderByDescending(m => m.Length).FirstOrDefault();
+                if (match != null) covered.Add(match);
+            }
+            var others = builtIn.Where(m => !covered.Contains(m)).ToList();
+            return new KeyValuePair<List<string>, List<string>>(used, others);
+        }
+
+        void AddPriceRow(FlowLayoutPanel table, string model, int name, int box, int from, CultureInfo culture, Action changed)
+        {
             {
                 ApiPrices.Price price = ApiPrices.For(model);
                 var input = new TextBox { Width = box, TextAlign = HorizontalAlignment.Right };
@@ -206,7 +273,6 @@ namespace Semaphore
                 Autosave(read, _ => save());
                 table.Controls.Add(PriceRow(name, box, from, label, input, output, read, origin));
             }
-            table.Controls.Add(Note(Loc.T("prices.unit")));
         }
 
         // "program", "LiteLLM, 29.10", "you", or "no price".

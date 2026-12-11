@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.9.17 (beta)
+
+**Changed**
+- **A request too long to be seen in full can no longer be allowed where it is cut.** The panel shows a request as it is, with its line breaks and spaces, and a long one scrolls; until now it was cut at 700 characters (300 in a push) with the spaces run together, and **Allow** stayed, so the end of a long command could go unseen. A request over 20,000 characters can only be denied in the panel, and one over 1,200 characters comes to the phone with **Deny** only; both can still be allowed in the session window. A forged "allow" for such a request is refused.
+- **A session that waits for you comes first in the tray menu**, above the limits, with what answers it in one click: the request in the panel, or the session's window.
+- **The prices have a page of their own** in the settings (**Prices**), with all the models the program knows: those of your transcripts of the last 30 days first, then the others, in a list that scrolls under its headings (until now only the models used were listed); the Claude Code page keeps the connection, where things are kept and removing everything, and the settings window is a little lower.
+- **The Claude Code page shows the last event from the hooks** ("Last event from the hooks: at 14:32"): connected is not yet proof that the events arrive.
+- **The statistics mark the days with no data at all** with a dashed axis (before the first day in Claude Code's transcripts), so they are not read as days without use, and the total of 7 days is a share of the weekly limit: "≈ 2.4 weeks of the limit" read as more than a limit spent. For 30 days it says "≈ 2.4 weekly limits in 30 days".
+- **The welcome window:** **Start** and **Set up later** (which connects nothing, as it says) instead of Finish and Skip, and the grey lamp of "no active sessions" in the legend, also on the About page.
+- In the panel, **Allow and don't ask again** looks secondary to the one-time answers.
+
+**Fixed**
+- **Deny** in the panel on the computer told Claude Code "Denied from the phone". The reason now says that the user denied it, and where: on the computer or from the phone (Claude took the old short text for a rule of the hook).
+- Texts that promised more than the program knows: the Phone page said "notifications go to your phone" when the ntfy server had only accepted the test (now it says that, and asks for a test until one is sent); the update check said "the program installs nothing", although **Update** does when pressed; the hint to see the limits did not say what it was for; "How to use" spoke of "this page" for the Permission prompts page.
+- On the Permission prompts page the time limit for an answer stayed editable with both ways of answering off.
+- `--selfcheck` with the program running took the running program's pipes and single-instance mutex, sent it the command to open its settings and quit without pictures.
+
 ## 0.9.16 (beta)
 
 **New**

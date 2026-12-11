@@ -183,11 +183,7 @@ namespace Semaphore
             {
                 flow.Controls.Add(Line(request.Tool, false, 0, 4, 2));
                 if (!string.IsNullOrEmpty(request.Summary))
-                {
-                    var command = Line(request.Summary, false, 0, 0, 10);
-                    command.Font = new Font("Consolas", Font.Size);
-                    flow.Controls.Add(command);
-                }
+                    flow.Controls.Add(CommandBox(Approvals.Whole(request.Summary)));
                 var open = Choice(Loc.T("ask.open.window"));
                 open.Click += (s, e) => { other(); Close(); };
                 flow.Controls.Add(open);
@@ -197,9 +193,8 @@ namespace Semaphore
                 flow.Controls.Add(Line(request.Tool, false, 0, 4, 2));
                 if (!string.IsNullOrEmpty(request.Summary))
                 {
-                    var command = Line(request.Summary, false, 0, 0, 10);
-                    command.Font = new Font("Consolas", Font.Size);
-                    flow.Controls.Add(command);
+                    flow.Controls.Add(CommandBox(request.Summary));
+                    if (request.Incomplete) flow.Controls.Add(Line(Loc.T("ask.incomplete"), true, 0, 0, 8));
                 }
                 var buttons = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Margin = Ui.Pad(0, 4, 0, 0) };
                 // Two buttons with a gap between them, together exactly as wide as the full-width buttons below.
@@ -208,6 +203,8 @@ namespace Semaphore
                 allow.Margin = Ui.Pad(0, 4, 10, 0);
                 allow.Click += (s, e) => { decide("allow"); Close(); };
                 answerControls.Add(allow);
+                // Cut for its size: only "deny" here; the whole request is in Claude Code's window.
+                if (request.Incomplete) allow.Enabled = false;
                 var deny = Choice(Loc.T("approve.push.deny"));
                 deny.Width = ContentWidth - Ui.S(10) - allow.Width;
                 deny.Click += (s, e) => { decide("deny"); Close(); };
@@ -219,7 +216,10 @@ namespace Semaphore
                 if (!string.IsNullOrEmpty(request.RulesText))
                 {
                     var always = Choice(Loc.T("approve.always"));
+                    // A lasting change, so it looks secondary to the one-time answers above it.
+                    always.Tag = "muted-button";
                     always.Click += (s, e) => { decide("always"); Close(); };
+                    if (request.Incomplete) always.Enabled = false;
                     answerControls.Add(always);
                     flow.Controls.Add(always);
                     flow.Controls.Add(Line(request.RulesText, true, 8, 2, 0));
@@ -339,6 +339,34 @@ namespace Semaphore
             if (crossLabel != null) crossLabel.Left = ClientSize.Width - crossLabel.Width - Ui.S(8);
             if (area.IsEmpty) area = Native.TrayScreen().WorkingArea;
             Location = new Point(area.Right - Width - Ui.S(12), area.Bottom - Height - Ui.S(12));
+        }
+
+        // The request as it is, in a fixed-width font, read-only: up to ten lines, a longer one scrolls.
+        TextBox CommandBox(string text)
+        {
+            string shown = text.Replace("\r\n", "\n").Replace("\n", "\r\n");
+            var box = new TextBox
+            {
+                Text = shown,
+                ReadOnly = true,
+                Multiline = true,
+                WordWrap = true,
+                BorderStyle = BorderStyle.None,
+                Width = ContentWidth,
+                Font = new Font("Consolas", Font.Size),
+                Margin = Ui.Pad(0, 0, 0, 10),
+                AccessibleName = Loc.T("ask.command"),
+                // Not the first stop of the keyboard: Tab goes to the answers (the wheel still scrolls the text), and a
+                // text box that gets the focus first would show all of its text selected.
+                TabStop = false,
+            };
+            box.GotFocus += (s, e) => box.Select(0, 0);
+            Size need = TextRenderer.MeasureText(shown, box.Font, new Size(ContentWidth - SystemInformation.VerticalScrollBarWidth, 0),
+                TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix | TextFormatFlags.TextBoxControl);
+            int most = box.Font.Height * 10;
+            box.Height = Math.Min(need.Height + Ui.S(4), most);
+            if (need.Height + Ui.S(4) > most) box.ScrollBars = ScrollBars.Vertical;
+            return box;
         }
 
         static void RestyleMutedButtons(Control c)

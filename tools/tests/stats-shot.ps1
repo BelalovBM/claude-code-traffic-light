@@ -174,7 +174,7 @@ try {
         "after input: $out\stats-$kind-input-$Lang-$Theme.png"
     }
     if ($NoSettings) { return }
-    & $exe --page 4 | Out-Null
+    & $exe --page 5 | Out-Null
     Start-Sleep 12
     $s = Window $texts['settings.title']
     if ($s -ne [IntPtr]::Zero) {

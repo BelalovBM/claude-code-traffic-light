@@ -349,10 +349,11 @@ namespace Semaphore
 
         string WeekPercent(double? weeks) { return weeks.HasValue ? "≈" + Math.Round(100 * weeks.Value).ToString("0", Culture) + "%" : "—"; }
 
-        // "≈ 14% of the week" for a day, "≈ 2.4 weeks of the limit" for longer.
+        // "≈ 14% of the weekly limit" for a day and for 7 days; for 30 days, which span four or five weekly windows,
+        // the sum of their shares, "≈ 2.4 weekly limits in 30 days" (none of the weeks above 100%).
         string LimitTotal(double weeks)
         {
-            return period == 0 || weeks < 1
+            return period <= 1 || weeks < 1
                 ? Loc.T("stats.limit.percent", Math.Round(100 * weeks).ToString("0", Culture))
                 : Loc.T("stats.limit.weeks", weeks.ToString("0.0", Culture));
         }
@@ -639,10 +640,20 @@ namespace Semaphore
             int chartTop = y + (labels ? Font.Height : Font.Height / 2);
             int bottomLine = chartTop + chart;
 
+            // The days before the first transcript have no data: the axis under them is dashed, so they are not read as
+            // days without use (those keep the solid axis).
+            int noData = report.FirstDay.HasValue ? Math.Max(0, Math.Min(count, (int)(report.FirstDay.Value - first).TotalDays)) : 0;
             for (int k = 0; k <= marks; k++)
             {
                 int ly = bottomLine - (int)Math.Round(chart * k * step / top);
-                c.Fill(plotLeft, ly, slot * count, 1, k == 0 ? Theme.Muted : Theme.Border);
+                if (k == 0 && noData > 0)
+                {
+                    int dash = Ui.S(4), gap = Ui.S(3), end = plotLeft + slot * noData;
+                    for (int x = plotLeft; x < end; x += dash + gap)
+                        c.Fill(x, ly - Ui.S(1), Math.Min(dash, end - x), Ui.S(2), Theme.Muted);
+                    c.Fill(end, ly, slot * (count - noData), 1, Theme.Muted);
+                }
+                else c.Fill(plotLeft, ly, slot * count, 1, k == 0 ? Theme.Muted : Theme.Border);
                 c.Right(mark(k * step), plotLeft - Ui.S(6), ly - Font.Height / 2, Theme.Muted);
             }
             for (int i = 0; i < count; i++)
@@ -660,7 +671,10 @@ namespace Semaphore
             // A date under every bar of a week, under the first bar of each week of a month.
             for (int i = 0; i < count; i += period == 1 ? 1 : 7)
                 c.Center(first.AddDays(i).ToString("dd.MM", Culture), plotLeft + i * slot + slot / 2, y, Theme.Muted);
-            return y + Font.Height;
+            y += Font.Height;
+            if (noData > 0)
+                y = c.Text(Loc.T("stats.days.nodata", report.FirstDay.Value.ToString("dd.MM", Culture)), left, y + Ui.S(4), inner, Theme.Muted);
+            return y;
         }
 
         // 1, 2, 2.5 or 5 times a power of ten: the step of the marks for about three of them.

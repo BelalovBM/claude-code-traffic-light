@@ -143,7 +143,7 @@ namespace Semaphore
                 {
                     string t = theme;
                     Step(500, "theme " + t, () => { app.Config.Theme = t; app.ApplyConfig(); });
-                    for (int page = 0; page < 6; page++)
+                    for (int page = 0; page < 7; page++)
                     {
                         int p = page;
                         Step(300, "open page " + p + " (" + t + ")", () => app.ShowSettings(p));

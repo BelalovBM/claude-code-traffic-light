@@ -55,17 +55,22 @@ namespace Semaphore
                 Action paint = () =>
                 {
                     bool on = !cfg.NtfyPaused;
-                    SetResult(chip, on ? "● " + Loc.T("phone.status.on") : "‖ " + Loc.T("phone.status.paused"),
-                        on ? Palette.StatusOk : Palette.StatusWarn);
+                    // What is known: the pushes go out; whether they arrive only the test and the phone tell.
+                    bool tested = cfg.NtfyTested;
+                    SetResult(chip, !on ? "‖ " + Loc.T("phone.status.paused")
+                        : tested ? "● " + Loc.T("phone.status.on") : "▲ " + Loc.T("phone.status.untested"),
+                        on && tested ? Palette.StatusOk : Palette.StatusWarn);
                     chip.MaximumSize = new Size(width, 0);
                 };
                 master.CheckedChanged += (s, e) => paint();
                 c.Controls.Add(master);
                 paint();
-                // The tray menu has the same switch; follow it while this window is open.
+                // The tray menu has the same switch; follow it while this window is open. The state follows a test sent below.
+                bool testedShown = cfg.NtfyTested;
                 refresher = () =>
                 {
                     if (master.Checked == cfg.NtfyPaused) master.Checked = !cfg.NtfyPaused;
+                    if (testedShown != cfg.NtfyTested) { testedShown = cfg.NtfyTested; paint(); }
                 };
             });
 

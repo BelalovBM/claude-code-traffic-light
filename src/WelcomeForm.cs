@@ -66,6 +66,7 @@ namespace Semaphore
             flow.Controls.Add(StatusRow(Level.Compacting, Loc.T("wiz.blue")));
             flow.Controls.Add(StatusRow(Level.Waiting, Loc.T("wiz.red")));
             flow.Controls.Add(StatusRow(Level.Idle, Loc.T("wiz.green")));
+            flow.Controls.Add(StatusRow(Level.None, Loc.T("wiz.none")));
             var hint = Text2(Loc.T("general.findicon"));
             hint.Tag = "muted";
             flow.Controls.Add(hint);
@@ -73,12 +74,20 @@ namespace Semaphore
             flow.Controls.Add(Check(Loc.T("wiz.connect"), Connect, v => Connect = v, 16));
             flow.Controls.Add(Check(Loc.T("chk.autostart"), Autostart, v => Autostart = v, 2));
             flow.Controls.Add(Check(Loc.T("wiz.phone"), Phone, v => Phone = v, 2));
+            // The second button does none of the above: say so, the boxes are ticked.
+            var later = Text2(Loc.T("wiz.later.note"));
+            later.Tag = "muted";
+            later.Margin = Ui.Pad(3, 10, 3, 4);
+            flow.Controls.Add(later);
 
             var bottom = new Panel { Dock = DockStyle.Bottom, Height = Ui.S(58) };
-            var finish = new Button { Text = Loc.T("btn.finish"), Width = Ui.S(110), Height = Ui.S(30), DialogResult = DialogResult.OK };
-            var skip = new Button { Text = Loc.T("btn.skip"), Width = Ui.S(110), Height = Ui.S(30), DialogResult = DialogResult.Cancel };
-            finish.Location = new Point(ClientSize.Width - Ui.S(20 + 110 + 8 + 110), Ui.S(14));
-            skip.Location = new Point(ClientSize.Width - Ui.S(20 + 110), Ui.S(14));
+            // At least 110 wide; a longer translation widens its button, and both stay at the right edge.
+            var finish = new Button { Text = Loc.T("btn.wiz.start"), AutoSize = true, MinimumSize = new Size(Ui.S(110), Ui.S(30)), DialogResult = DialogResult.OK };
+            var skip = new Button { Text = Loc.T("btn.wiz.later"), AutoSize = true, MinimumSize = new Size(Ui.S(110), Ui.S(30)), DialogResult = DialogResult.Cancel };
+            int skipWidth = Math.Max(Ui.S(110), skip.GetPreferredSize(Size.Empty).Width);
+            int finishWidth = Math.Max(Ui.S(110), finish.GetPreferredSize(Size.Empty).Width);
+            skip.Location = new Point(ClientSize.Width - Ui.S(20) - skipWidth, Ui.S(14));
+            finish.Location = new Point(skip.Left - Ui.S(8) - finishWidth, Ui.S(14));
             bottom.Controls.Add(finish);
             bottom.Controls.Add(skip);
             AcceptButton = finish;
@@ -88,6 +97,12 @@ namespace Semaphore
             Controls.Add(bottom);
             Theme.Apply(this);
             ResumeLayout();
+            // As tall as the content (a longer translation wraps to more lines), never shorter than before; the buttons
+            // stay at the bottom.
+            flow.PerformLayout();
+            int contentBottom = flow.Controls.Cast<Control>().Max(c => c.Bottom + c.Margin.Bottom);
+            int need = contentBottom + Ui.S(8) + bottom.Height;
+            if (need > ClientSize.Height) ClientSize = new Size(ClientSize.Width, need);
         }
 
         Control LanguageRow()

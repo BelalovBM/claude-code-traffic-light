@@ -69,6 +69,9 @@ namespace Semaphore
         public List<KeyValuePair<DateTime, UsageAmount>> Days = new List<KeyValuePair<DateTime, UsageAmount>>();
         public List<string> Unpriced = new List<string>();
         public bool LimitKnown;
+        // The day of the earliest step in the transcripts read (the period's and the days before it): the days before
+        // it have no data at all, which is not the same as a day without use.
+        public DateTime? FirstDay;
         // A sign-in by API key: there is a bill to compare with, and no limit.
         public bool ApiKey;
     }
@@ -85,6 +88,7 @@ namespace Semaphore
         internal static UsageReport Build(IList<UsageStep> all, IList<UsageCompaction> compactions, DateTime fromUtc, DateTime toUtc, UsageMath.Weights weights)
         {
             var r = new UsageReport { LimitKnown = weights != null };
+            if (all.Count > 0) r.FirstDay = all.Min(x => x.At).ToLocalTime().Date;
             // The pause before a step is measured in its own line of work: the session, or one of its subagents.
             var previous = new Dictionary<string, UsageStep>();
             var sessions = new Dictionary<string, UsageSessionRow>();

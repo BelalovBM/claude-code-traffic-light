@@ -28,6 +28,10 @@ namespace Semaphore
         sealed class Pending
         {
             public string Token, SessionId, Tool, Summary;
+            // The request was too long to be shown whole: it can only be denied here; allowing it needs the window.
+            public bool Incomplete;
+            // The push could not carry the whole request, so the phone was offered only "Deny".
+            public bool PhoneCut;
             // A multiple-choice question from Claude: the options and the original tool input.
             public string Question;
             public List<string> Options, Descriptions;
@@ -165,6 +169,8 @@ namespace Semaphore
         {
             public string Token, SessionId, Tool, Summary, Question;
             public List<string> Options, Descriptions;
+            // Too long to be shown whole: the panel offers only "Deny".
+            public bool Incomplete;
             // What "allow and don't ask again" would add, in words; null when that answer is not offered.
             public string RulesText;
             public bool Pushed;
@@ -225,7 +231,7 @@ namespace Semaphore
                     if (p.SessionId != "test" && p.Result == null && !p.Used)
                         list.Add(new Request
                         {
-                            Token = p.Token, SessionId = p.SessionId, Tool = p.Tool, Summary = p.Summary,
+                            Token = p.Token, SessionId = p.SessionId, Tool = p.Tool, Summary = p.Summary, Incomplete = p.Incomplete,
                             Question = p.Question, Options = p.Options, Descriptions = p.Descriptions, RulesText = p.RulesText,
                             Pushed = p.Pushed, PushedAt = p.PushedAt, Deadline = p.Deadline,
                         });
@@ -357,7 +363,9 @@ namespace Semaphore
                 Token = Secret.RandomToken(),
                 SessionId = e.SessionId,
                 Tool = e.Tool ?? "?",
-                Summary = Clip(e.ToolInputText, 700),
+                // As it is, line breaks and double spaces included: the end of a long command may be what matters.
+                Summary = Whole(e.ToolInputText),
+                Incomplete = Incomplete(e.ToolInputText),
                 Deadline = deadline,
             };
             if (p.Tool == "AskUserQuestion")
@@ -374,6 +382,7 @@ namespace Semaphore
                 }
                 p.Input = e.ToolInput;
                 p.Summary = p.Question;
+                p.Incomplete = false;
             }
             else
             {
@@ -449,7 +458,8 @@ namespace Semaphore
                 return "answer|" + AnswerJson(p, int.Parse(result.Substring(5), CultureInfo.InvariantCulture));
             if (result == "allow") return "allow";
             if (result == "always") return "always|" + new JavaScriptSerializer().Serialize(p.Rules);
-            if (result == "deny") return "deny|" + Loc.T("approve.denied.message");
+            // Claude Code shows this reason to the model and in the session: it says where the answer came from.
+            if (result == "deny") return "deny|" + Loc.T(p.ByComputer ? "approve.denied.pc" : "approve.denied.message");
             return "";
         }
 
@@ -481,12 +491,19 @@ namespace Semaphore
         {
             Config cfg = app.Config;
             string replyUrl = cfg.NtfyServer.Trim().TrimEnd('/') + "/" + cfg.ReplyTopic;
-            string summary = Clip(p.Summary, 300);
+            string summary = p.Options != null ? Clip(p.Summary, 300) : PhoneText(p.Summary);
             string body = (string.IsNullOrEmpty(label) ? "" : label + "\n")
                 + (p.Options != null ? summary + OptionList(p) : p.Tool + (summary.Length > 0 ? ": " + summary : ""));
 
             object[] actions;
-            if (p.Options != null)
+            // What the phone cannot show in full it cannot allow: the hidden end may be what matters. Denying is safe.
+            if (p.Options == null && (p.Incomplete || Cut(p.Summary, PhoneChars)))
+            {
+                p.PhoneCut = true;
+                body += "\n\n" + Loc.T("approve.push.cut");
+                actions = new object[] { Button(Loc.T("approve.push.deny"), replyUrl, "deny:" + p.Token) };
+            }
+            else if (p.Options != null)
             {
                 // ntfy shows at most three buttons; a fourth option stays for the tray menu.
                 var buttons = new List<object>();
@@ -698,6 +715,9 @@ namespace Semaphore
                 if (verb == "pick" ? p.Options == null || option < 0 || option >= p.Options.Count : p.Options != null) return;
                 // "Don't ask again" only where Claude Code offered it.
                 if (verb == "always" && p.Rules == null) return;
+                // A request not seen whole is only denied: on the computer when it was too long for the panel, on the
+                // phone when it was too long for the push (its "Allow" was never offered; a forged one is refused).
+                if ((verb == "allow" || verb == "always") && (p.Incomplete || (p.PhoneCut && !p.ByComputer))) return;
                 p.Used = true;
                 p.Result = verb == "pick" ? "pick:" + option : verb;
                 p.Done.Set();
@@ -713,6 +733,39 @@ namespace Semaphore
         {
             try { return p.HasExited; }
             catch { return false; }
+        }
+
+        // How much of a request a push carries: ntfy takes 4096 bytes, and the rest of the message needs room too.
+        internal const int PhoneChars = 1200;
+        // How much the panel shows; a longer request is cut and then can only be denied there.
+        const int WholeChars = 20000;
+
+        internal static string Whole(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return "";
+            return text.Length <= WholeChars ? text : text.Substring(0, WholeChars - 1) + "…";
+        }
+
+        // Whether Whole(text) had to cut the request.
+        internal static bool Incomplete(string text)
+        {
+            return text != null && text.Length > WholeChars;
+        }
+
+        // What a push carries of a request: the text as it is (two spaces inside an argument are not one), only the
+        // ends trimmed; Cut tells when it would not fit.
+        internal static string PhoneText(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return "";
+            string t = text.Trim();
+            return t.Length <= PhoneChars ? t : t.Substring(0, PhoneChars - 1) + "…";
+        }
+
+        // Whether the push would leave out a part of the request.
+        internal static bool Cut(string text, int max)
+        {
+            if (string.IsNullOrEmpty(text)) return false;
+            return text.Trim().Length > max;
         }
 
         static string Clip(string text, int max)

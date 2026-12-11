@@ -10,8 +10,8 @@ namespace Semaphore
     sealed partial class SettingsForm
     {
 
-        // Four blocks, each one job: the link to Claude Code, its use at API prices, where things are kept, and taking
-        // it all away.
+        // Three blocks, each one job: the link to Claude Code, where things are kept, and taking it all away. The use at
+        // API prices has a page of its own.
         void ConnectionPage(FlowLayoutPanel p)
         {
             Section(p, Loc.T("sec.integration"), c =>
@@ -20,8 +20,6 @@ namespace Semaphore
                 // The list of running sessions is read from files Claude Code does not document; say when it cannot be read.
                 if (SessionRegistry.FormatUnknown) c.Controls.Add(Note(Loc.T("claude.format.note")));
             });
-
-            CostSection(p);
 
             Section(p, Loc.T("sec.diag"), c =>
             {
@@ -122,12 +120,26 @@ namespace Semaphore
                 MaximumSize = new Size(RowWidth, 0),
                 Margin = Ui.Pad(3, 4, 3, 6),
             };
+            // Installed is not yet connected: when an event last came from the hooks, updated while the page is open.
+            var live = new Label
+            {
+                AutoSize = true,
+                MaximumSize = new Size(RowWidth, 0),
+                Margin = Ui.Pad(3, 6, 3, 0),
+            };
+            Action showLive = () =>
+            {
+                string text = Loc.T("live.hooks", LiveTime(app.LastHookAt));
+                if (live.Text != text) live.Text = text;
+            };
+            showLive();
             // The file can move while the window is open (CLAUDE_CONFIG_DIR set or removed).
             refresher = () =>
             {
                 paint();
                 string text = Loc.T("hooks.hint", ClaudeHome.SettingsShown);
                 if (hint.Text != text) hint.Text = text;
+                showLive();
             };
 
             var buttons = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = false };
@@ -142,6 +154,8 @@ namespace Semaphore
             p.Controls.Add(hint);
             p.Controls.Add(buttons);
             p.Controls.Add(result);
+            p.Controls.Add(live);
+            Details(p, Loc.T("live.hint"));
 
             // Claude Code inside WSL is out of reach of these hooks; the user should know why it stays silent.
             var wsl = ResultLabel();
@@ -160,6 +174,14 @@ namespace Semaphore
             p.Controls.Add(wsl);
             p.Controls.Add(wslNote);
             return p;
+        }
+
+        internal static string LiveTime(DateTime at)
+        {
+            // The self-check pictures a connected program at a fixed time.
+            if (SelfCheckSetup.Active) at = DateTime.Today.AddHours(10).AddMinutes(25);
+            if (at == DateTime.MinValue) return Loc.T("live.never");
+            return at.Date == DateTime.Today ? Loc.T("live.today", at.ToString("T", Loc.Culture)) : Loc.T("live.day", at.ToString("d MMM", Loc.Culture), at.ToString("t", Loc.Culture));
         }
 
         void RunHookAction(Action action, string okKey, Label result)

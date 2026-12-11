@@ -23,8 +23,12 @@ namespace Semaphore
                 master.CheckedChanged += (s, e) => popup.Enabled = master.Checked;
                 c.Controls.Add(master);
                 c.Controls.Add(popup);
-                c.Controls.Add(Row(Loc.T("label.approve.minutes"),
-                    Spin(cfg.RemoteApproveMinutes, 1, 30, v => cfg.RemoteApproveMinutes = v), NumberLabelWidth));
+                // The time limit holds for both ways of answering; with neither on it has nothing to limit.
+                var minutes = Row(Loc.T("label.approve.minutes"),
+                    Spin(cfg.RemoteApproveMinutes, 1, 30, v => cfg.RemoteApproveMinutes = v), NumberLabelWidth);
+                minutes.Enabled = cfg.LocalApprove || cfg.RemoteApprove;
+                master.CheckedChanged += (s, e) => minutes.Enabled = master.Checked || cfg.RemoteApprove;
+                c.Controls.Add(minutes);
                 Details(c, Loc.T("approve.local.hint"));
             });
             Section(p, Loc.T("sec.approve"), PhoneApprove);

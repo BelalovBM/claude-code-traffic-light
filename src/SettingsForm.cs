@@ -20,7 +20,7 @@ namespace Semaphore
         int page;
         Config cfg { get { return app.Config; } }
 
-        static readonly string[] PageKeys = { "nav.general", "nav.notifications", "nav.channels", "nav.approve", "nav.connection", "nav.about" };
+        static readonly string[] PageKeys = { "nav.general", "nav.notifications", "nav.channels", "nav.approve", "nav.connection", "nav.prices", "nav.about" };
 
         public SettingsForm(TrayApp app, Icon icon)
         {
@@ -170,6 +170,9 @@ namespace Semaphore
                 case 2: PhonePage(panel); break;
                 case 3: ApprovePage(panel); break;
                 case 4: ConnectionPage(panel); break;
+                // The prices on a page of their own: the table grows with every model used, and on the Claude Code page it
+                // made the tallest page of all, and with it the whole window.
+                case 5: CostSection(panel); break;
                 default: AboutPage(panel); break;
             }
         }
@@ -297,6 +300,7 @@ namespace Semaphore
             SuspendLayout();
             if (content != null) { Controls.Remove(content); content.Dispose(); }
             refresher = null;
+            pageShown = null;
             // What is left of the window for controls after the navigation, the page padding and a scroll bar.
             // The cards add their margins (3 on each side) to that width, so a few pixels more are kept free.
             RowWidth = Math.Max(Ui.S(300), Math.Min(Ui.S(ContentWidth),
@@ -309,8 +313,12 @@ namespace Semaphore
             Theme.Apply(this);
             nav.BackColor = Theme.Surface;
             ResumeLayout();
+            if (pageShown != null) pageShown();
             GrowToFit();
         }
+
+        // Set by a page that fits a part of itself to the window once it is on it (the list of prices).
+        Action pageShown;
 
         // The measure made before the window opened can come out a little short (text wraps a little differently in
         // the real page). If the page shown needs more height and the screen has it, the window grows by that much.

@@ -432,6 +432,7 @@ namespace Semaphore
         // A permission prompt or a question reached the approval service: the session is waiting from this moment.
         public void RequestArrived(string sessionId, string cwd)
         {
+            LastHookAt = DateTime.Now;
             ui.Send(_ =>
             {
                 try
@@ -463,6 +464,9 @@ namespace Semaphore
             }, null);
         }
 
+        // When the last event came from Claude Code's hooks (shown on the Claude Code page: installed is not yet connected).
+        public DateTime LastHookAt { get; private set; }
+
         void OnMessage(string text)
         {
             try
@@ -490,6 +494,7 @@ namespace Semaphore
                     return;
                 }
                 var ev = HookEvent.Parse(text);
+                if (ev != null) LastHookAt = DateTime.Now;
                 Change change = store.Apply(ev);
                 approvals.OnSessionEvent(ev);
                 // A finished session never comes back, so its mute entry would only pile up.
@@ -989,16 +994,17 @@ namespace Semaphore
             menu.ForeColor = Theme.Fore;
 
             AddUpdateToMenu(menu.Items);
+            var pending = Config.LocalApprove ? approvals.Waiting() : new List<Approvals.Request>();
+            var sessions = store.All.OrderByDescending(s => (int)s.State).ThenBy(s => s.Project).ToList();
+            AddWaitingOnTop(sessions, pending);
             AddLimitsToMenu(menu.Items);
 
             var header = new ToolStripLabel(Loc.T("menu.sessions"));
             header.ForeColor = Theme.Muted;
             menu.Items.Add(header);
 
-            var pending = Config.LocalApprove ? approvals.Waiting() : new List<Approvals.Request>();
             AddUnmatchedApprovals(pending);
 
-            var sessions = store.All.OrderByDescending(s => (int)s.State).ThenBy(s => s.Project).ToList();
             if (sessions.Count == 0)
             {
                 var none = new ToolStripLabel(Loc.T("menu.sessions.empty"));
@@ -1181,6 +1187,28 @@ namespace Semaphore
         }
 
         // The request itself is too long for a menu: the menu only points to the panel where it is shown and answered.
+        // The sessions that wait for the user come first, above the limits, with what answers them in one click: the
+        // request in the panel when the program holds it, otherwise the session's window. Without them the menu starts
+        // with the limits as before.
+        void AddWaitingOnTop(List<Session> sessions, List<Approvals.Request> pending)
+        {
+            bool any = false;
+            foreach (Session s in sessions.Where(x => x.State == State.Waiting))
+            {
+                Session captured = s;
+                Approvals.Request ask = pending.LastOrDefault(r => r.SessionId == s.Id) ?? (Config.LocalApprove ? s.Orphan : null);
+                var item = new GuardedItem(Loc.T(ask != null ? "menu.top.ask" : "menu.top.window", SessionName(s)).Replace("&", "&&"));
+                item.ForeColor = Theme.Fore;
+                item.Font = new Font(item.Font, FontStyle.Bold);
+                item.Image = TrayIcons.Draw(Level.Waiting, Ui.S(16));
+                if (ask != null) item.Click += (o, e) => ShowAsk(ask);
+                else item.Click += (o, e) => ShowSessionWindow(captured);
+                menu.Items.Add(item);
+                any = true;
+            }
+            if (any) menu.Items.Add(new ToolStripSeparator());
+        }
+
         void AddRequest(ToolStripItemCollection items, Approvals.Request r, string headerSession, Session session)
         {
             Approvals.Request request = r;

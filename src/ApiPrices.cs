@@ -70,6 +70,9 @@ namespace Semaphore
             { "claude-haiku-4-5", new Price { Input = 1, Output = 5 } },
         };
 
+        // The models whose prices are built in, newest first, as the list of the prices shows them.
+        internal static IEnumerable<string> BuiltInModels { get { return BuiltIn.Keys; } }
+
         static Dictionary<string, Price> table;
         static DateTime fileWritten, fileChecked;
 

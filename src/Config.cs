@@ -15,13 +15,18 @@ namespace Semaphore
 
         // A test instance (TRAFFICLIGHT_DATA_DIR set) gets its own pipes and single-instance mutex: the hooks of the
         // real Claude Code (which know nothing of the variable) never reach it, and it can run next to the real program.
-        public static readonly string InstanceSuffix = MakeSuffix();
+        // Computed when it is first asked for, not with the rest of the class: --selfcheck asks for the program's own
+        // path (ExePath) before it sets the variable, and a suffix taken then would have been empty, so that the
+        // self-check took the installed program's pipes and mutex and sent its commands to it.
+        public static string InstanceSuffix
+        {
+            get { return instanceSuffix ?? (instanceSuffix = MakeSuffix()); }
+        }
+        static string instanceSuffix;
         // A test or self-check instance: it keeps away from what belongs to the installed program (autostart,
         // notification registration, the keyboard shortcut).
         public static bool IsSandbox { get { return InstanceSuffix.Length > 0; } }
 
-        // An explicit static constructor: without it the runtime may compute the suffix as soon as Main is compiled,
-        // before --selfcheck has chosen its folders, and the self-check would talk to the installed program instead.
         static AppPaths() { }
 
         static string MakeSuffix()

@@ -34,6 +34,7 @@ namespace Semaphore.Tests
             Group("stop on an error", StopFailure);
             Group("transcripts", Transcripts);
             Group("questions", Questions);
+            Group("requests shown whole", WholeRequests);
             Group("usage limits", UsageLimits);
             Group("history of the limits", LimitHistoryChecks);
             Group("new versions", NewVersions);
@@ -49,6 +50,25 @@ namespace Semaphore.Tests
             Console.WriteLine();
             Console.WriteLine(passed + " passed, " + failed + " failed");
             return failed;
+        }
+
+        static void WholeRequests()
+        {
+            string head = new string('a', 900);
+            string one = head + " && rm -rf build", two = head + " && rm -rf C:/";
+            Check("the panel gets each request whole, so two that differ at their ends differ there", Approvals.Whole(one) != Approvals.Whole(two) && Approvals.Whole(two).EndsWith("C:/"));
+            Check("line breaks and double spaces stay as they are", Approvals.Whole("cat <<EOF\nx  y\nEOF") == "cat <<EOF\nx  y\nEOF");
+            Check("a request cut for its size is known as such", Approvals.Incomplete(new string('x', 20001)) && !Approvals.Incomplete(new string('x', 20000)));
+            Check("a short request fits a push", !Approvals.Cut("npm test", Approvals.PhoneChars));
+            Check("a long one does not, and then the phone may only deny it", Approvals.Cut(new string('x', Approvals.PhoneChars + 1), Approvals.PhoneChars));
+            Check("spaces around do not count against the push", !Approvals.Cut(new string(' ', 5000) + "ls", Approvals.PhoneChars));
+            Check("the push keeps the spaces inside an argument", Approvals.PhoneText("echo \"two  words\"") == "echo \"two  words\"");
+            // The last event from the hooks on the Claude Code page.
+            Loc.Load("en");
+            Check("no event yet is said so", SettingsForm.LiveTime(DateTime.MinValue) == "none since the program started");
+            DateTime now = DateTime.Now;
+            Check("an event of today shows its time", SettingsForm.LiveTime(now) == "at " + now.ToString("T", Loc.Culture), SettingsForm.LiveTime(now));
+            Check("an older one its day too", SettingsForm.LiveTime(now.AddDays(-2)).Contains(now.AddDays(-2).ToString("d MMM", Loc.Culture)), SettingsForm.LiveTime(now.AddDays(-2)) + " | " + now.AddDays(-2).ToString("d MMM", Loc.Culture));
         }
 
         static void Group(string name, Action body)
@@ -594,6 +614,13 @@ namespace Semaphore.Tests
             Check("a model without a price is named", rep.Unpriced.SequenceEqual(new[] { "claude-opus-6" }));
             Check("the days add up to the total", Math.Abs(rep.Days.Sum(d => d.Value.Usd) - total) < 1e-9);
             Check("without a subscription there is no limit", !UsageStats.Build(steps, comps, st0.AddDays(-30), DateTime.UtcNow, null).Total.Weeks.HasValue);
+            Check("the first day with data is that of the earliest step read, before the period too", rep.FirstDay == st0.AddDays(-40).ToLocalTime().Date);
+            var pm = SettingsForm.PriceModels(new[] { "claude-opus-5-5-20261001", "claude-sonnet-5-5" }, new[] { "my-model" });
+            Check("the prices list the used models first, then the other built-in ones",
+                pm.Key.SequenceEqual(new[] { "claude-opus-5-5-20261001", "claude-sonnet-5-5", "my-model" })
+                && !pm.Value.Contains("claude-opus-5-5") && !pm.Value.Contains("claude-sonnet-5-5")
+                && pm.Value.Contains("claude-opus-5") && pm.Value.Contains("claude-haiku-5-5"), string.Join(" ", pm.Value));
+            Check("no steps, no first day", !UsageStats.Build(new List<UsageStep>(), new List<UsageCompaction>(), st0.AddDays(-30), DateTime.UtcNow, sw).FirstDay.HasValue);
 
             // The replies the self-check writes are read like real ones: the statistics window has something to show.
             string demo = Path.Combine(box, "claude", "projects", "demo");

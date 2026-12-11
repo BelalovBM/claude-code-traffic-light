@@ -301,10 +301,10 @@ namespace Semaphore
             stats.Activate();
         }
 
-        // The prices are on the Claude Code page of the settings, in their own card.
+        // The prices have a page of their own in the settings.
         internal void ShowPriceSettings()
         {
-            ShowSettings(4);
+            ShowSettings(5);
         }
 
         internal void FocusSessionById(string id)
