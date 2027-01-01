@@ -91,6 +91,20 @@ namespace Semaphore
             finally { FreeConsole(); }
         }
 
+        // Whether a process is the given one or was started by it, directly or not (Claude Code installed with npm runs
+        // under cmd.exe).
+        internal static bool IsFrom(int pid, int ancestor)
+        {
+            if (pid == ancestor) return true;
+            Dictionary<int, int> parents = ParentMap();
+            for (int depth = 0; depth < 8; depth++)
+            {
+                if (!parents.TryGetValue(pid, out pid) || pid <= 0) return false;
+                if (pid == ancestor) return true;
+            }
+            return false;
+        }
+
         // The nearest ancestor that owns a window: Windows Terminal, a console host, an editor.
         public static bool FindHostWindow(out long hwnd, out string name)
         {

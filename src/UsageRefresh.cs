@@ -79,7 +79,7 @@ namespace Semaphore
             bool near = v.Percent >= NearEnd;
             double rose = v.Percent - v.ExactPercent;
             if (rose >= (near ? nearRise : rise)) return "the estimate rose " + rose.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " points" + (near ? " near the end" : "");
-            if (v.NewModel) return "a model without figures of its own";
+            if (v.NewModel) return "a model with few figures of its own";
             if (nowUtc - v.ExactAt >= (near ? NearStale : Stale)) return "the exact figure is " + (int)(nowUtc - v.ExactAt).TotalMinutes + " minutes old";
             return null;
         }
@@ -198,6 +198,10 @@ namespace Semaphore
         internal static readonly string Args = "-p \"/usage\" --no-session-persistence --settings \"{\\\"disableAllHooks\\\":true,\\\"env\\\":{\\\""
             + Traffic.Variable + "\\\":\\\"\\\"}}\"";
 
+        // The process of the /usage running now, 0 when none: Claude Code lists it among its sessions like any other, and
+        // the menu would show it as a session for a few seconds.
+        internal static volatile int OwnPid;
+
         // Runs /usage once (on a worker thread: it takes a few seconds) and says in the log how it went. Null when the
         // figures came, otherwise why not, in words for the user; "passing" when Claude Code worked but had no figures.
         internal static string Run(string chosen, out bool passing)
@@ -235,6 +239,7 @@ namespace Semaphore
             {
                 using (Process p = Process.Start(psi))
                 {
+                    OwnPid = p.Id;
                     p.StandardInput.Close();
                     var output = p.StandardOutput.ReadToEndAsync();
                     var errors = p.StandardError.ReadToEndAsync();
@@ -281,6 +286,7 @@ namespace Semaphore
                 Log.Write("Usage limits: /usage in the background failed: " + ex.Message);
                 return ex.Message;
             }
+            finally { OwnPid = 0; }
         }
     }
 }

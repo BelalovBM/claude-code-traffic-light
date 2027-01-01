@@ -208,6 +208,36 @@ namespace Semaphore.Tests
             Check("a version that does not say what for still counts as waiting",
                 Registry("x", "waiting").AsksUser && !Registry("x", "waiting", "dialog open").AsksUser && !Registry("x", "idle").AsksUser);
 
+            // The program's own /usage is in Claude Code's list of sessions while it runs, but is no session of the user's.
+            // Here this test stands for it: listed itself, started by the process that runs the tests.
+            string listed = Path.Combine(SessionRegistry.ClaudeDir, "sessions");
+            Directory.CreateDirectory(listed);
+            int me = System.Diagnostics.Process.GetCurrentProcess().Id;
+            string mine = Path.Combine(listed, me + ".json");
+            File.WriteAllText(mine, "{\"sessionId\":\"own-usage\",\"cwd\":\"C:\\\\Data\",\"status\":\"busy\",\"kind\":\"interactive\"}", Utf8);
+            Func<bool> seen = () => SessionRegistry.Scan().Any(x => x.SessionId == "own-usage");
+            bool usual = seen();
+            UsageRefresh.OwnPid = me;
+            bool own = seen();
+            // A child of cmd.exe, as Claude Code installed with npm is.
+            using (var shell = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", "/d /c ping -n 20 127.0.0.1") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true }))
+            {
+                UsageRefresh.OwnPid = shell.Id;
+                bool other = seen();
+                int child = 0;
+                for (int i = 0; i < 40 && child == 0; i++)
+                {
+                    System.Threading.Thread.Sleep(50);
+                    foreach (var p in System.Diagnostics.Process.GetProcessesByName("ping")) using (p) if (ProcessTree.IsFrom(p.Id, shell.Id)) child = p.Id;
+                }
+                Check("the program's own /usage is not taken for a session, any other process is", usual && !own && other);
+                Check("a process started through cmd.exe is known as its own", child != 0 && !ProcessTree.IsFrom(me, shell.Id));
+                if (child != 0) try { using (var p = System.Diagnostics.Process.GetProcessById(child)) p.Kill(); } catch (Exception) { }
+                shell.WaitForExit(3000);
+            }
+            UsageRefresh.OwnPid = 0;
+            File.Delete(mine);
+
             // A wait a hook told about is ended by the hooks, not by the registry.
             string b2 = "\"session_id\":\"rg2\",\"cwd\":\"C:\\\\Proj\"";
             Apply(store, "{\"hook_event_name\":\"UserPromptSubmit\"," + b2 + ",\"prompt\":\"go\"}");
@@ -620,6 +650,13 @@ namespace Semaphore.Tests
                 pm.Key.SequenceEqual(new[] { "claude-opus-5-5-20261001", "claude-sonnet-5-5", "my-model" })
                 && !pm.Value.Contains("claude-opus-5-5") && !pm.Value.Contains("claude-sonnet-5-5")
                 && pm.Value.Contains("claude-opus-5") && pm.Value.Contains("claude-haiku-5-5"), string.Join(" ", pm.Value));
+            // A newer version is another model, not a variant of the one its name begins with.
+            var newer = SettingsForm.PriceModels(new[] { "claude-opus-5-9" }, new string[0]);
+            Check("a new version does not take the older one off the list of prices",
+                newer.Key.SequenceEqual(new[] { "claude-opus-5-9" }) && newer.Value.Contains("claude-opus-5"), string.Join(" ", newer.Value));
+            Check("a new version has no price of the older one, a dated name has",
+                ApiPrices.For("claude-opus-5-9") == null && ApiPrices.For("claude-opus-5-20260101").Input == 5
+                && ApiPrices.For("claude-haiku-4-5-20251001").Input == 1 && ApiPrices.For("claude-opus-5-6-20261201").Input == 4);
             Check("no steps, no first day", !UsageStats.Build(new List<UsageStep>(), new List<UsageCompaction>(), st0.AddDays(-30), DateTime.UtcNow, sw).FirstDay.HasValue);
 
             // The replies the self-check writes are read like real ones: the statistics window has something to show.
@@ -679,14 +716,51 @@ namespace Semaphore.Tests
             Check("the plan is read from ~/.claude.json", UsageTracker.ParsePlan("{\"oauthAccount\":{\"organizationType\": \"claude_max\"}}") == "claude_max");
             Check("no anchors, no weights", UsageMath.Fit(new List<UsageMath.Sample>(), now) == null);
             // A model used less, on top of the main one: its figures show it counts half, and the fit follows them.
-            var minor = UsageMath.Fit(new List<UsageMath.Sample>
+            // Three anchors go part of the way (the pull towards the common weight still shows), four times as many most of it.
+            var minorUse = new List<UsageMath.Sample>
             {
                 new UsageMath.Sample { Cost = Use("opus", 3000000), Percent = 45, At = now.AddHours(-6) },
                 new UsageMath.Sample { Cost = Use("opus", 5700000, "sonnet", 800000), Percent = 92, At = now.AddHours(-4) },
                 new UsageMath.Sample { Cost = Use("opus", 3200000, "sonnet", 2000000), Percent = 63, At = now.AddHours(-1) },
-            }, now);
+            };
+            var minor = UsageMath.Fit(minorUse, now);
             double half = minor.For("sonnet") / minor.For("opus");
-            Check("a model used less still gets its own weight", half > 0.4 && half < 0.65, half.ToString("0.00"));
+            Check("a model used less still gets its own weight", half > 0.4 && half < 0.7, half.ToString("0.00"));
+            var often = UsageMath.Fit(Enumerable.Range(0, 4).SelectMany(i => minorUse).ToList(), now);
+            half = often.For("sonnet") / often.For("opus");
+            Check("the more anchors, the closer to its own weight", half > 0.4 && half < 0.6, half.ToString("0.00"));
+            // The case of Opus 5.6: a new model has a small part of one anchor, and the main model's weight, a little high,
+            // leaves nothing for it. It must not come out as nearly free.
+            var fresh = UsageMath.Fit(new List<UsageMath.Sample>
+            {
+                new UsageMath.Sample { Cost = Use("claude-opus-5-5", 7000000), Percent = 61, At = now.AddHours(-30) },
+                new UsageMath.Sample { Cost = Use("claude-opus-5-5", 5000000), Percent = 44, At = now.AddHours(-20) },
+                new UsageMath.Sample { Cost = Use("claude-opus-5-5", 7700000), Percent = 66, At = now.AddHours(-2) },
+                new UsageMath.Sample { Cost = Use("claude-opus-5-5", 7800000, "claude-opus-5-6", 300000), Percent = 66, At = now.AddHours(-1) },
+            }, now);
+            double freshRatio = fresh.For("claude-opus-5-6") / fresh.For("claude-opus-5-5");
+            Check("one anchor with a little of a new model keeps it near its family", freshRatio > 0.85 && freshRatio < 1.15, freshRatio.ToString("0.00"));
+            Check("a new model at work asks for /usage until it has figures, a few small calls do not",
+                UsageMath.FewFigures(fresh, Use("claude-opus-5-6", 300000)) && !UsageMath.FewFigures(fresh, Use("claude-opus-5-6", 20000))
+                && !UsageMath.FewFigures(fresh, Use("claude-opus-5-5", 3000000)) && UsageMath.FewFigures(fresh, Use("claude-haiku-9", 300000)));
+            // In a week the new model stays a small part for long, and every anchor repeats the same small error of the main
+            // model's weight: more anchors must not wear the new model's weight down.
+            var weekly = new List<UsageMath.Sample>();
+            for (int i = 0; i < 12; i++) weekly.Add(new UsageMath.Sample { Cost = Use("claude-opus-5-5", 20000000 + i * 400000), Percent = 25 + i * 0.5, At = now.AddHours(-40 + i) });
+            for (int i = 1; i <= 16; i++) weekly.Add(new UsageMath.Sample { Cost = Use("claude-opus-5-5", 25000000, "claude-opus-5-6", i * 350000), Percent = Math.Floor(29.4 + i * 0.3), At = now.AddMinutes(-170 + i * 10) });
+            var ofWeek = UsageMath.Fit(weekly, now, UsageMath.WeekPull);
+            double weekRatio = ofWeek.For("claude-opus-5-6") / ofWeek.For("claude-opus-5-5");
+            Check("a new model keeps near its family's weight in the week, however many anchors", weekRatio > 0.85 && weekRatio < 1.1, weekRatio.ToString("0.00"));
+            // With windows of its own a model of the same family leaves the family's weight for its own.
+            var apart = UsageMath.Fit(new List<UsageMath.Sample>
+            {
+                new UsageMath.Sample { Cost = Use("claude-opus-5-5", 5000000), Percent = 50, At = now.AddHours(-30) },
+                new UsageMath.Sample { Cost = Use("claude-opus-5-6", 5000000), Percent = 25, At = now.AddHours(-20) },
+                new UsageMath.Sample { Cost = Use("claude-opus-5-6", 8000000), Percent = 40, At = now.AddHours(-10) },
+                new UsageMath.Sample { Cost = Use("claude-opus-5-6", 6000000), Percent = 30, At = now.AddHours(-2) },
+            }, now);
+            double apartRatio = apart.For("claude-opus-5-6") / apart.For("claude-opus-5-5");
+            Check("a model with figures of its own gets its own weight, not the family's", apartRatio > 0.45 && apartRatio < 0.65, apartRatio.ToString("0.00"));
             // /usage in the background: only after work, when the estimate may have drifted, and never past the brake.
             DateTime t0 = new DateTime(2026, 10, 13, 15, 0, 0, DateTimeKind.Utc);
             Func<double, double, double, LimitView> view = (exact, estimate, minutesAgo) => new LimitView

@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.9.18 (beta)
+
+**Fixed**
+- **The estimate of the limits stood still with a new model (Opus 5.6).** The weight of a model is learnt from the exact figures, and the first one with a little of a new model could make it count for a fifth of what it does: the estimate hardly rose, and the background `/usage`, which waits for that rise, did not run. A new model now stays close to its family until its own figures say enough, and **Refine the limits by itself** keeps asking while a model with few figures adds a percentage point or more.
+- **The Prices page opened from the statistics had a scroll bar for the whole window**: the list of models took more height than the window left it. Only the list scrolls now, whichever way the page is opened.
+- **A new version of a model was priced as the older one its name begins with** (Opus 5.6 as Opus 5, $5/$25 instead of $4/$20) unless the prices had been loaded from LiteLLM, and the older one went missing from the list of prices. Only a dated name counts as the same model now.
+- The program's own background `/usage` could show up in the menu as a session for a few seconds.
+
+**Changed**
+- Built-in prices of Opus 5.6, Sonnet 5.6, Fable 5.2 and Mythos 5.2; all of them checked against Anthropic's price list on 30.12.2026.
+
 ## 0.9.17 (beta)
 
 **Changed**

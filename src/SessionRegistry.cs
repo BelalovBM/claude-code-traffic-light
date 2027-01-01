@@ -41,11 +41,14 @@ namespace Semaphore
             int unreadable = 0;
             string dir = Path.Combine(ClaudeDir, "sessions");
             if (!Directory.Exists(dir)) return result;
+            // Taken before the files are read: the program's own /usage may end while they are.
+            int own = UsageRefresh.OwnPid;
 
             foreach (string file in Directory.GetFiles(dir, "*.json"))
             {
                 int pid;
                 if (!int.TryParse(Path.GetFileNameWithoutExtension(file), out pid)) continue;
+                if (own != 0 && ProcessTree.IsFrom(pid, own)) continue;
                 try
                 {
                     // Files of dead processes stay behind; skip them before reading anything.

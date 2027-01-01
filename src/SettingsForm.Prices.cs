@@ -125,8 +125,9 @@ namespace Semaphore
 
         // The list box of the prices gets the height the page leaves free with More open: all its rows if they fit,
         // otherwise what is left after the rest of the card, in whole rows, and never less than a few rows (then the
-        // page scrolls, in a very small window). It does not change with More, so nothing on the page jumps. While the window measures its pages (FitContent) the page is not the one shown and the box keeps a
-        // few rows, so the prices do not make the window taller than the other pages do.
+        // page scrolls, in a very small window). It does not change with More, so nothing on the page jumps.
+        // While the window measures its pages (FitContent) the page is not the one shown and the box keeps a few rows,
+        // so the prices do not make the window taller than the other pages do.
         void FitPriceArea(Panel area, Control more)
         {
             if (area.IsDisposed || area.Controls.Count == 0) return;
@@ -141,8 +142,9 @@ namespace Semaphore
             {
                 pagePanel.PerformLayout();
                 int bottom = 0;
-                foreach (Control ctl in pagePanel.Controls)
-                    if (ctl.Visible) bottom = Math.Max(bottom, ctl.Bottom + ctl.Margin.Bottom);
+                // Not asked whether they are visible: opened straight on this page (from the statistics), the window is
+                // not on the screen yet and says no for all of them.
+                foreach (Control ctl in pagePanel.Controls) bottom = Math.Max(bottom, ctl.Bottom + ctl.Margin.Bottom);
                 int used = bottom - pagePanel.AutoScrollPosition.Y + pagePanel.Padding.Bottom;
                 if (more != null && !more.Visible) used += more.GetPreferredSize(new Size(more.Width, 0)).Height + more.Margin.Vertical;
                 int free = pagePanel.ClientSize.Height - (used - area.Height) - Ui.S(4);
@@ -214,13 +216,11 @@ namespace Semaphore
         {
             var used = seen.Concat(typed).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(m => m, StringComparer.Ordinal).ToList();
             var builtIn = ApiPrices.BuiltInModels.ToList();
-            // The built-in model each used name gets its price from: its own name, or the longest one it extends
-            // ("claude-opus-5-5-20261001" is "claude-opus-5-5", not "claude-opus-5").
+            // The built-in model each used name gets its price from.
             var covered = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (string u in used)
             {
-                string match = builtIn.FirstOrDefault(m => m.Equals(u, StringComparison.OrdinalIgnoreCase))
-                    ?? builtIn.Where(m => u.StartsWith(m + "-", StringComparison.OrdinalIgnoreCase)).OrderByDescending(m => m.Length).FirstOrDefault();
+                string match = ApiPrices.BaseName(builtIn, u);
                 if (match != null) covered.Add(match);
             }
             var others = builtIn.Where(m => !covered.Contains(m)).ToList();

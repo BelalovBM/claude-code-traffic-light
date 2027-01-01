@@ -47,21 +47,25 @@ namespace Semaphore
         internal const double WebSearch = 0.01;
 
         // The day the built-in prices were checked against Anthropic's price list (and LiteLLM's file).
-        internal static readonly DateTime BuiltInDate = new DateTime(2026, 10, 29);
+        internal static readonly DateTime BuiltInDate = new DateTime(2026, 12, 30);
 
         static readonly Dictionary<string, Price> BuiltIn = new Dictionary<string, Price>(StringComparer.OrdinalIgnoreCase)
         {
+            { "claude-fable-5-2", new Price { Input = 8, Output = 40, CacheRead = 0.20 } },
+            { "claude-mythos-5-2", new Price { Input = 8, Output = 40, CacheRead = 0.20 } },
             { "claude-fable-5-1", new Price { Input = 10, Output = 50, CacheRead = 0.25 } },
             { "claude-mythos-5-1", new Price { Input = 10, Output = 50, CacheRead = 0.25 } },
             { "claude-fable-5", new Price { Input = 10, Output = 50 } },
             { "claude-mythos-5", new Price { Input = 10, Output = 50 } },
             { "claude-mythos-preview", new Price { Input = 10, Output = 50 } },
+            { "claude-opus-5-6", new Price { Input = 4, Output = 20, CacheRead = 0.20 } },
             { "claude-opus-5-5", new Price { Input = 4, Output = 20, CacheRead = 0.20 } },
             { "claude-opus-5", new Price { Input = 5, Output = 25 } },
             { "claude-opus-4-8", new Price { Input = 5, Output = 25 } },
             { "claude-opus-4-7", new Price { Input = 5, Output = 25 } },
             { "claude-opus-4-6", new Price { Input = 5, Output = 25 } },
             { "claude-opus-4-5", new Price { Input = 5, Output = 25 } },
+            { "claude-sonnet-5-6", new Price { Input = 2, Output = 10, CacheRead = 0.10 } },
             { "claude-sonnet-5-5", new Price { Input = 2, Output = 10, CacheRead = 0.10 } },
             { "claude-sonnet-5", new Price { Input = 2, Output = 10, CacheRead = 0.20 } },
             { "claude-sonnet-4-6", new Price { Input = 3, Output = 15 } },
@@ -103,7 +107,7 @@ namespace Semaphore
             return t;
         }
 
-        // The price of a model: its own, or that of the longest name it starts with ("claude-haiku-4-5-20251001" is
+        // The price of a model: its own, or that of the same model without a date ("claude-haiku-4-5-20251001" is
         // "claude-haiku-4-5"). A newer model of a known family has no price until it is added: it is not guessed.
         internal static Price For(string model)
         {
@@ -119,13 +123,27 @@ namespace Semaphore
             }
         }
 
-        // The price of a model in a table: its own, or that of the longest name it extends ("claude-haiku-4-5" for
-        // "claude-haiku-4-5-20251001").
+        // The name in "names" that prices the model: its own, or the one it is a dated copy of. A version number after
+        // the name makes another model with a price of its own: "claude-opus-5-6" is not "claude-opus-5".
+        internal static string BaseName(IEnumerable<string> names, string model)
+        {
+            string same = null;
+            foreach (string n in names)
+            {
+                if (n.Equals(model, StringComparison.OrdinalIgnoreCase)) return n;
+                if (model.StartsWith(n + "-", StringComparison.OrdinalIgnoreCase) && DateRx.IsMatch(model.Substring(n.Length + 1))) same = n;
+            }
+            return same;
+        }
+
+        static readonly System.Text.RegularExpressions.Regex DateRx = new System.Text.RegularExpressions.Regex("^([0-9]{8}|latest)$");
+
+        // The price of a model in a table, by the name BaseName finds.
         static Price Lookup(Dictionary<string, Price> t, string model)
         {
             Price p;
             if (t.TryGetValue(model, out p)) return p;
-            string key = t.Keys.Where(k => model.StartsWith(k + "-", StringComparison.OrdinalIgnoreCase)).OrderByDescending(k => k.Length).FirstOrDefault();
+            string key = BaseName(t.Keys, model);
             return key != null ? t[key] : null;
         }
 

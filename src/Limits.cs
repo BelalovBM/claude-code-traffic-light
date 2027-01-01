@@ -59,7 +59,7 @@ namespace Semaphore
         public double ExactPercent; // the last exact figure in this window, and when it was taken
         public DateTime ExactAt;
         public bool HasExact;
-        public bool NewModel;       // used since by a model with no exact figures of its own: its weight is a guess
+        public bool NewModel;       // a noticeable part of the use since is by a model with few exact figures: its weight is a guess
     }
 
     sealed class LimitsSnapshot
@@ -112,6 +112,9 @@ namespace Semaphore
         {
             public double Common;
             public Dictionary<string, double> ByModel = new Dictionary<string, double>();
+            // How much the anchors say of each model: about 1 for an anchor made by that model alone, the square of its
+            // share for a mixed one (a tenth of the use of a window says a hundredth), older anchors less.
+            public Dictionary<string, double> Evidence = new Dictionary<string, double>();
 
             // A model with figures of its own has its own weight; a new one of a known family (claude-opus-6 after
             // claude-opus-5-5) takes the weight of that family until it has figures; any other the common one.
@@ -120,9 +123,20 @@ namespace Semaphore
                 double w;
                 if (model == null) return Common;
                 if (ByModel.TryGetValue(model, out w)) return w;
+                return OfFamily(model);
+            }
+
+            // The weight of the other models of its family, those with more evidence counting more; the common one
+            // when there are none.
+            internal double OfFamily(string model)
+            {
                 string family = Family(model);
-                var kin = ByModel.Where(kv => Family(kv.Key) == family).Select(kv => kv.Value).ToList();
-                return family != null && kin.Count > 0 ? kin.Average() : Common;
+                if (family == null) return Common;
+                double all = 0, sum = 0, e;
+                var kin = ByModel.Keys.Where(k => k != model && Family(k) == family && Evidence.TryGetValue(k, out e) && e > 0).ToList();
+                foreach (string k in kin) all += Evidence[k];
+                foreach (string k in kin) sum += Evidence[k] / all * ByModel[k];
+                return kin.Count > 0 ? sum : Common;
             }
         }
 
@@ -134,10 +148,26 @@ namespace Semaphore
             return parts.Count >= 2 ? string.Join("-", parts) : null;
         }
 
+        // Below this evidence the weight of a model rests mostly on its family, not on its own figures.
+        internal const double Enough = 0.2;
+        // The strength of the constant pull towards the family's weight, in the same measure as the evidence. Stronger
+        // for the week: a new model is a small part of it for days, and all the anchors of a week carry the same error
+        // of the main model's weight, so many of them say hardly more than one (with the pull of the 5 hours the weight
+        // of Opus 5.6 went down with every anchor, to a third of its family's).
+        internal const double FivePull = 0.05, WeekPull = 1;
+
+        // Whether models with few figures of their own added a noticeable part (a point or more) to the estimate: a new
+        // model at work. A few calls of a rarely used one (Haiku for small tasks) are no reason to ask for /usage.
+        internal static bool FewFigures(Weights w, Dictionary<string, double> since)
+        {
+            double e;
+            return since.Where(kv => !w.Evidence.TryGetValue(kv.Key, out e) || e < Enough).Sum(kv => w.For(kv.Key) * kv.Value) >= 1;
+        }
+
         // Percent per unit of cost, one figure per model, fitted to the anchors (newer ones count more). A model with
-        // little evidence stays near the common figure; a model never seen gets its family's or the common figure.
+        // little evidence stays near its family's figure (the common one without a family); a model never seen gets that.
         // Null without anchors.
-        internal static Weights Fit(IList<Sample> samples, DateTime now)
+        internal static Weights Fit(IList<Sample> samples, DateTime now, double pull = FivePull)
         {
             var use = samples.Where(s => s.Cost != null && s.Percent >= 1 && s.Cost.Values.Sum() > 0).ToList();
             if (use.Count == 0) return null;
@@ -154,10 +184,19 @@ namespace Semaphore
             for (int a = 0; a < n; a++) { num += r[a] * use[a].Percent * total[a]; den += r[a] * total[a] * total[a]; }
             var w = new Weights { Common = num / den };
             var models = use.SelectMany(s => s.Cost.Keys).Distinct().ToList();
-            foreach (string m in models) w.ByModel[m] = w.Common;
-            // A pull towards the common figure, so that one anchor cannot swing a model far on its own. It is measured by
-            // the model's own share of the figures: measured by all of them, a model used less (Sonnet next to Opus) kept
-            // nearly the common weight however clearly its own figures showed it counts for less.
+            foreach (string m in models)
+            {
+                w.ByModel[m] = w.Common;
+                double e = 0, x;
+                for (int a = 0; a < n; a++) if (use[a].Cost.TryGetValue(m, out x) && x > 0) e += r[a] * x * x;
+                w.Evidence[m] = e * w.Common * w.Common;
+            }
+            // A pull towards the family's figure, in two parts. One is measured by the model's own share of the figures:
+            // measured by all of them, a model used less (Sonnet next to Opus) kept nearly the common weight however
+            // clearly its own figures showed it counts for less. The other is the same for every model, so it matters
+            // only while there is little evidence: without it one anchor with a small part of a new model gave that model
+            // whatever the rounding of the others left over (Opus 5.6 came out at a fifth of Opus 5.5, and the estimate
+            // stood still while the limit went up).
             for (int pass = 0; pass < 40; pass++)
             {
                 foreach (string m in models)
@@ -172,8 +211,9 @@ namespace Semaphore
                         nm += r[a] * x * (use[a].Percent - others);
                         dm += r[a] * x * x;
                     }
-                    double lambda = 0.05 * dm;
-                    double v = (nm + lambda * w.Common) / (dm + lambda);
+                    if (dm <= 0) continue;
+                    double lambda = 0.05 * dm + pull / (w.Common * w.Common);
+                    double v = (nm + lambda * w.OfFamily(m)) / (dm + lambda);
                     w.ByModel[m] = Math.Max(w.Common / 5, Math.Min(w.Common * 5, v));
                 }
             }
@@ -918,7 +958,7 @@ namespace Semaphore
                 .Where(x => a.Plan == null || x.Plan == a.Plan)
                 .Where(x => five ? x.Five.HasValue && x.FiveCost != null : x.Week.HasValue && x.WeekCost != null)
                 .Select(x => new UsageMath.Sample { Cost = five ? x.FiveCost : x.WeekCost, Percent = five ? x.Five.Value : x.Week.Value, At = x.At })
-                .ToList(), now);
+                .ToList(), now, five ? UsageMath.FivePull : UsageMath.WeekPull);
 
             DateTime reset = five ? a.FiveReset : a.WeekReset, start;
             double basePercent = 0;
@@ -967,8 +1007,7 @@ namespace Semaphore
                 return v;
             }
             if (w == null) return v;   // used since, but nothing to weigh it by yet
-            UsageMath.Weights fit = w;
-            v.NewModel = since.Keys.Any(m => !fit.ByModel.ContainsKey(m));
+            v.NewModel = UsageMath.FewFigures(w, since);
             v.Known = true;
             v.Percent = Math.Min(100, basePercent + UsageMath.Apply(w, since));
             return v;
